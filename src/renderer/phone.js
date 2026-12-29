@@ -3,6 +3,7 @@
 // Loaded by the server into index.html and player.html before their own scripts.
 (() => {
   const app = window.LocalCast; // the bridge of the Android app, see android/…/MainActivity.kt
+  const tv = Boolean(app.tv && app.tv()); // the same app on a TV, see tv.js
   const inPlayer = /player\.html$/.test(location.pathname);
   const call = (name) => async (...args) => {
     let r;
@@ -31,7 +32,7 @@
   window.lfBack = () => back();
   window.lfEmit = emit; // called by the Android app
 
-  const store = group('store', ['get', 'saveProfile', 'useProfile', 'addWatch', 'upsertHistory', 'removeHistory', 'clearHistory', 'toggleList', 'setPrefs']);
+  const store = group('store', ['get', 'saveProfile', 'useProfile', 'addWatch', 'upsertHistory', 'removeHistory', 'clearHistory', 'toggleList', 'setMarks', 'setPrefs']);
 
   /* ---------- player ---------- */
   let address = ''; // the video that is playing, as the computer knows it
@@ -52,7 +53,7 @@
     command: async (args) => { mpv('command', { args: args.map(String) }); },
     addSubtitle: async (from) => { if (!from) return false; addSub({ url: from, title: decodeURIComponent(from.split('/').pop()) }, true); return true; },
     siblingSubs: async (url) => (url.startsWith('/media/') ? [] : (await call('subs:beside')(url)).filter((s) => !s.own).map((s) => ({ url: s.url, name: s.name }))),
-    screenshot: none(''), preview: none(''), window: async () => {},
+    screenshot: none(''), preview: none(''), episodeParts: none({}), stats: none({}), window: async () => {},
     close: async () => { emit('player', { type: 'end', data: {} }); },
     finished: async () => { mpv('stop'); app.closePlayer(); },
     onMessage: on('player'), onClosed: on('player:closed'),
@@ -65,7 +66,7 @@
   });
 
   window.lf = {
-    phone: { bind: (b) => { back = b.back; }, disconnect: async () => { await call('phone:leave')().catch(() => {}); app.disconnect(); } },
+    phone: { tv, wake: () => {}, bind: (b) => { back = b.back; }, disconnect: async () => { await call('phone:leave')().catch(() => {}); app.disconnect(); } },
     image: (u) => (isProvider(u) ? viaComputer('lf-img', u.href) : u.href),
     info: call('app:info'), ready: none(), onOpen: on('open'), pathOf: () => '', onGo: on('go'),
     setTheme: async (t) => { app.theme(t); return call('ui:theme')(t); },
@@ -86,7 +87,12 @@
     apps: { list: call('apps:list') },
     store: { ...store, setSettings: async (s) => { if ('online' in s) localStorage.setItem('mode', s.online ? 'online' : 'offline'); } },
   };
-  document.documentElement.classList.add('phone');
+  document.documentElement.classList.add(tv ? 'tv' : 'phone');
+  if (tv) {
+    document.querySelector('meta[name=viewport]').content = 'width=1120';
+    document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'tv.css' }));
+    document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('script'), { src: 'tv.js' })));
+  }
 
   if (inPlayer) return;
   const events = new EventSource('/events');

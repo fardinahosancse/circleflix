@@ -19,7 +19,6 @@ const showName = (url) => {
   return segs[i];
 };
 const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : b ? `${Math.round(b / 1048576)} MB` : '');
-const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 
 async function roots() {
   if (!S.ftpRoots) S.ftpRoots = await window.lf.ftpRoots();
@@ -68,7 +67,7 @@ export async function rootsHtml() {
       <div class="srv-grid">${g.items.map((it) => {
         const u = new URL(it.url);
         return `<a class="srv" href="${href(it.url)}">
-          <span class="srv-ic" style="--h:${hue(it.name)}">${icon(g.icon || GROUP_ICON[g.name.toLowerCase()] || 'folder', 22)}</span>
+          <span class="srv-ic">${icon(g.icon || GROUP_ICON[g.name.toLowerCase()] || 'folder', 20)}</span>
           <span class="srv-t"><b>${esc(it.name)}</b><small>${icon('server', 12)} ${esc(/^[\d.]+$/.test(u.hostname) ? u.host : u.hostname.split('.')[0])} · ${esc(decodeURIComponent(u.pathname))}</small></span>
           ${icon('chevR', 18)}
         </a>`;

@@ -117,7 +117,7 @@ function dlRow(d, standalone = false) {
   const ep = d.type === 'series' ? (String(d.postId).startsWith('ftp:') ? d.title : `S${d.season + 1} E${d.episode + 1} · ${d.title}`) : [d.year, d.quality].filter(Boolean).join(' · ') || 'Movie';
   return `<div class="dl-row ${d.status}" data-row="${esc(d.url)}">
     <div class="dl-thumb" data-dlplay="${esc(d.url)}"><img src="${esc(poster(d))}" data-t="${esc(d.name)}" alt=""><span>${icon('play', 20)}</span></div>
-    <div class="dl-main"><b>${standalone ? esc(d.name) + ' <span style="color:var(--muted);font-weight:600">· ' + esc(ep) + '</span>' : esc(ep)}</b><small class="${d.status === 'error' ? 'err' : ''}">${esc(status)}</small><div class="bar"><i style="width:${pct}%"></i></div></div>
+    <div class="dl-main"><b>${standalone ? esc(d.name) + ' <span style="color:var(--muted);font-weight:500">· ' + esc(ep) + '</span>' : esc(ep)}</b><small class="${d.status === 'error' ? 'err' : ''}">${esc(status)}</small><div class="bar"><i style="width:${pct}%"></i></div></div>
     <div class="dl-acts">
       ${d.status === 'done' ? `<button class="ibtn" data-dlplay="${esc(d.url)}" title="Play offline">${icon('play', 16)}</button><button class="ibtn" data-dlreveal="${esc(d.url)}" title="Show in folder">${icon('folderOpen', 17)}</button>` : ''}
       ${d.status === 'downloading' || d.status === 'queued' ? `<button class="ibtn" data-dlpause="${esc(d.url)}" title="Pause">${icon('pause', 16)}</button>` : ''}

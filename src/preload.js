@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld('lf', {
   onGo: on('app:go'),
   openExternal: call('ui:open'),
   lib: {
-    ...group('lib', ['list', 'status', 'addFolder', 'addFiles', 'addPaths', 'remove', 'scan', 'fix', 'setPoster', 'hide', 'unhideAll', 'retryArt', 'reveal', 'pickFile']),
+    ...group('lib', ['list', 'status', 'addFolder', 'addFiles', 'addPaths', 'remove', 'scan', 'fix', 'setPoster', 'hide', 'unhideAll', 'retryArt', 'reveal', 'pickFile', 'edit', 'duplicates', 'skipFolder', 'unskip', 'check']),
     onUpdate: on('library:update'),
   },
   provider: group('prov', ['list', 'ping', 'active', 'choose', 'add', 'remove', 'save']),
@@ -28,12 +28,14 @@ contextBridge.exposeInMainWorld('lf', {
   ftpClean: call('ftp:clean'),
   dl: { ...group('dl', ['list', 'add', 'pause', 'resume', 'remove', 'reveal', 'folder', 'useDefault', 'chooseFolder']), onUpdate: on('downloads:update') },
   player: {
-    ...group('player', ['open', 'load', 'set', 'command', 'addSubtitle', 'siblingSubs', 'screenshot', 'preview', 'window', 'close', 'finished']),
+    ...group('player', ['open', 'load', 'set', 'command', 'addSubtitle', 'siblingSubs', 'screenshot', 'preview', 'addAudio', 'syncSubtitle', 'episodeParts', 'stats', 'report', 'window', 'close', 'finished']),
     onMessage: on('player'),
     onClosed: on('player:closed'),
   },
+  m3u: group('m3u', ['open', 'save']),
+  addons: group('addons', ['list', 'toggle', 'folder']),
   subs: group('subs', ['search', 'use']),
   share: { ...group('share', ['status', 'enable', 'removeDevice']), onUpdate: on('share:update') },
   apps: group('apps', ['list', 'connect', 'disconnect', 'enable']),
-  store: group('store', ['get', 'saveProfile', 'useProfile', 'deleteProfile', 'addWatch', 'upsertHistory', 'removeHistory', 'clearHistory', 'toggleList', 'setPrefs', 'setSettings']),
+  store: group('store', ['get', 'saveProfile', 'useProfile', 'deleteProfile', 'addWatch', 'upsertHistory', 'removeHistory', 'clearHistory', 'toggleList', 'setMarks', 'saveCollection', 'deleteCollection', 'setPrivate', 'setPrefs', 'setSettings']),
 });

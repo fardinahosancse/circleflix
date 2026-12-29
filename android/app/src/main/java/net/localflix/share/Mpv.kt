@@ -117,11 +117,11 @@ class Mpv(context: Context, private val origin: String, token: String, private v
         // The page may only do what a player needs; mpv also has commands that run programs or write files.
         private val PROPS = setOf("pause", "volume", "mute", "speed", "aid", "sid", "secondary-sid", "chapter", "sub-delay", "audio-delay", "sub-scale", "sub-pos",
             "sub-color", "sub-border-style", "panscan", "video-aspect-override", "video-rotate", "deinterlace", "brightness", "contrast", "saturation", "gamma",
-            "ab-loop-a", "ab-loop-b", "loop-file", "af", "sub-ass-override")
+            "ab-loop-a", "ab-loop-b", "loop-file", "af", "sub-ass-override", "sub-speed", "sub-outline-size", "sub-shadow-offset", "sub-margin-y")
         private val COMMANDS = setOf("seek", "frame-step", "frame-back-step", "sub-step", "stop")
 
         private val DOUBLES = listOf("time-pos", "duration", "volume", "speed", "chapter", "demuxer-cache-time", "cache-speed", "sub-delay", "audio-delay", "sub-scale", "sub-pos", "panscan",
-            "video-rotate", "brightness", "contrast", "saturation", "gamma", "container-fps", "frame-drop-count", "video-bitrate", "ab-loop-a", "ab-loop-b")
+            "video-rotate", "brightness", "contrast", "saturation", "gamma", "container-fps", "frame-drop-count", "video-bitrate", "ab-loop-a", "ab-loop-b", "sub-speed", "sub-outline-size")
         private val FLAGS = listOf("pause", "mute", "seeking", "paused-for-cache", "eof-reached", "seekable")
         private val TEXT = listOf("aid", "sid", "secondary-sid", "sub-color", "video-aspect-override", "deinterlace", "loop-file", "hwdec-current", "video-codec", "audio-codec-name", "media-title")
         private val JSON = listOf("track-list", "chapter-list", "video-params", "af")

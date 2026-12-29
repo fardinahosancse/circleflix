@@ -154,14 +154,14 @@ export async function profileView(view) {
   const maxD = Math.max(1, ...days.map((x) => x.sec));
   let streak = 0;
   for (let i = st.byDay[dayKey(daysAgo(0))] ? 0 : 1; st.byDay[dayKey(daysAgo(i))]; i++) streak++;
-  const stat = (ic, n, label) => `<div class="stat">${icon(ic, 24)}<b>${n}</b><span>${label}</span></div>`;
+  const stat = (n, label) => `<div class="stat"><b>${n}</b><span>${label}</span></div>`;
 
   view.innerHTML = `<div class="page">
     <section class="prof-head"><div class="prof-pic" ${face(p)}>${p.picture ? '' : esc(initials(p.name))}</div>
       <div><h1>${esc(p.name)}</h1><p>Watching since ${new Date(p.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</p></div>
       <div class="actions"><button class="btn btn-glass btn-sm" id="edit">${icon('pencil', 15)} Edit</button><button class="btn btn-glass btn-sm" id="switch">${icon('users', 15)} Switch profile</button>
         ${S.store.profiles.length > 1 ? `<button class="btn btn-glass btn-sm" id="del">${icon('trash', 15)} Delete</button>` : ''}</div></section>
-    <div class="stats">${stat('timer', fmtDur(st.seconds), 'Watched in total')}${stat('play', st.plays.toLocaleString(), 'Times you pressed play')}${stat('circleCheck', hist.filter((h) => h.completed).length, 'Movies and episodes finished')}${stat('flame', streak, streak === 1 ? 'Day in a row' : 'Days in a row')}</div>
+    <div class="stats">${stat(fmtDur(st.seconds).replace(/(\d+)m$/, '$1 min'), 'Watched in total')}${stat(st.plays.toLocaleString(), 'Times you pressed play')}${stat(hist.filter((h) => h.completed).length, 'Movies and episodes finished')}${stat(streak, streak === 1 ? 'Day in a row' : 'Days in a row')}</div>
     <div class="panels even">
       <div class="panel"><h3>Last 14 days</h3><p class="hint">${watched ? `${fmtDur(days.slice(7).reduce((s, x) => s + x.sec, 0))} in the last week` : 'Your viewing days appear here'}</p>
         <div class="week">${days.map((x, i) => `<div class="${i === 13 ? 'today' : ''}" title="${esc(x.d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }))}: ${fmtDur(x.sec)}"><i style="height:${(x.sec / maxD) * 100}%"></i>${x.d.getDate()}</div>`).join('')}</div></div>

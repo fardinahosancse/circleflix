@@ -2,6 +2,7 @@
 // talks to mpv through the main process: `M` mirrors mpv's properties, set()/command() change them.
 import { icon } from './icons.js';
 import { esc, art, fmtTime, toast, histKey, epTag } from './util.js';
+import { SHORTCUTS, keyOf, keyName } from './keys.js';
 
 const api = window.lf.player;
 const root = document.getElementById('player');
@@ -14,13 +15,32 @@ const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
 const ASPECTS = [['-1', 'Original'], ['16:9', '16:9'], ['4:3', '4:3'], ['21:9', '21:9'], ['1:1', '1:1']];
 const SUB_COLORS = [['#FFFFFF', 'White'], ['#FFE14D', 'Yellow'], ['#7CE0FF', 'Cyan'], ['#9BF59B', 'Green']];
 const SUB_LANGS = [['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['zh', 'Chinese'], ['nl', 'Dutch'], ['fr', 'French'], ['de', 'German'], ['id', 'Indonesian'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['ms', 'Malay'], ['ml', 'Malayalam'], ['fa', 'Persian'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['es', 'Spanish'], ['ta', 'Tamil'], ['te', 'Telugu'], ['th', 'Thai'], ['tr', 'Turkish'], ['ur', 'Urdu'], ['vi', 'Vietnamese'], ['', 'Any language']];
-const NIGHT_AF = 'lavfi=[dynaudnorm=f=250:g=15]';
+const SUB_FONTS = [['', 'Standard'], ['Arial', 'Arial'], ['Verdana', 'Verdana'], ['Trebuchet MS', 'Trebuchet'], ['Georgia', 'Georgia'], ['Consolas', 'Consolas']];
+const SUB_LOOKS = { // ready-made styles: preference -> value
+  Standard: { subColor: '#FFFFFF', subBox: false, subScale: 1, subOutline: 1.65, subShadow: 0 },
+  Cinema: { subColor: '#FFE14D', subBox: false, subScale: 1, subOutline: 1.2, subShadow: 1 },
+  'Easy to read': { subColor: '#FFFFFF', subBox: true, subScale: 1.25, subOutline: 0, subShadow: 0 },
+  Quiet: { subColor: '#FFFFFF', subBox: false, subScale: 0.8, subOutline: 1, subShadow: 0 },
+};
+const SUB_PROPS = { subColor: 'sub-color', subScale: 'sub-scale', subPos: 'sub-pos', subOutline: 'sub-outline-size', subShadow: 'sub-shadow-offset', subFont: 'sub-font' };
+const BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const EQS = { Flat: [], Bass: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0], Treble: [0, 0, 0, 0, 0, 1, 2, 4, 5, 6], Voice: [-4, -3, -2, 0, 2, 4, 4, 3, 0, -2], 'Small speakers': [-6, -3, 2, 3, 1, 0, 1, 2, 3, 2], Headphones: [3, 3, 1, 0, -1, 0, 1, 2, 3, 3] };
+const PICTURE = { brightness: 0, contrast: 0, saturation: 0, gamma: 0, panscan: 0, 'video-rotate': 0, 'video-aspect-override': '-1', deinterlace: false };
+const LOOKS = { Normal: [0, 0, 0, 0], Vivid: [0, 7, 18, 0], Soft: [0, -7, -5, 5], 'Dark scenes': [2, 0, 0, 16] };
+// All sound filters together, as one mpv filter.
+const soundFilter = () => {
+  const list = BANDS.map((f, i) => (prefs.eq[i] ? `equalizer=f=${f}:t=o:w=1:g=${prefs.eq[i]}` : '')).filter(Boolean);
+  if (prefs.voice) list.push('equalizer=f=140:t=o:w=2:g=-5', 'equalizer=f=2600:t=o:w=2:g=5');
+  if (prefs.night) list.push('dynaudnorm=f=250:g=15');
+  return list.length ? `lavfi=[${list.join(',')}]` : '';
+};
 
 let P = null; // the current session
 let M = {}; // mpv properties
 let prefs = {};
 let settings = {};
 let history = {};
+let allMarks = {};
 let pip = false;
 let fullscreen = false;
 
@@ -34,13 +54,19 @@ function pickFor(choice) {
   delete titles[P.post.id]; // re-added last, so the oldest go first
   titles[P.post.id] = P.mine;
   for (const id of Object.keys(titles).slice(0, -400)) delete titles[id];
-  const { delays, ...defaults } = choice;
+  const defaults = Object.fromEntries(['audioLang', 'subLang'].filter((k) => k in choice).map((k) => [k, choice[k]]));
   savePrefs({ ...defaults, titles });
 }
-function setSubDelay(v) {
-  const delays = { ...P.mine.delays, [histKey(P.post.id, P.item)]: v };
-  if (!v) delete delays[histKey(P.post.id, P.item)];
-  pickFor({ delays });
+// The timing of the subtitle belongs to this one video. `rate`: for subtitles made for another frame rate.
+function setSubDelay(v, rate = M['sub-speed'] || 1) {
+  const key = histKey(P.post.id, P.item);
+  const keep = (map, value, normal) => { const next = { ...map, [key]: value }; if (value === normal) delete next[key]; return next; };
+  pickFor({ delays: keep(P.mine.delays, v, 0), rates: keep(P.mine.rates, rate, 1) });
+}
+// Picture settings belong to the title: an old film may need more brightness, the next one not.
+function savePicture() {
+  const picture = Object.fromEntries(Object.entries(PICTURE).map(([k, normal]) => [k, M[k] ?? normal]).filter(([k, v]) => String(v) !== String(PICTURE[k])));
+  pickFor({ picture });
 }
 const pos = () => P.drag ?? P.seekTo ?? M['time-pos'] ?? 0;
 const dur = () => M.duration || 0;
@@ -54,18 +80,22 @@ api.onMessage(({ type, data }) => {
   else if (type === 'prop') onProp(data.name, data.data);
   else if (type === 'loaded') onLoaded();
   else if (type === 'error') showError(data);
+  else if (type === 'key' && ACTIONS[data]) { ACTIONS[data](); showUi(); } // the play and skip keys of a remote control
   else if (type === 'end') { finish(); api.finished(); }
 });
 
-async function start({ post, items, index, startAt }) {
+// `queue`: sessions of the same shape that follow this one, used by collections.
+async function start({ post, items, index, startAt, queue = [] }) {
   if (P) finish();
   const s = await window.lf.store.get();
   prefs = s.prefs;
   history = s.history;
+  allMarks = s.marks || {};
   settings = s.settings;
   document.documentElement.dataset.theme = 'dark';
   M = {};
-  P = { post, items, item: null, acc: 0, sleep: null };
+  P = { post, items, queue, item: null, acc: 0, sleep: null };
+  buildKeys();
   render();
   loadItem(items[index], startAt);
 }
@@ -74,7 +104,7 @@ async function start({ post, items, index, startAt }) {
 function finish() {
   saveProgress(true);
   flushWatch();
-  clearTimeout(P.uiTimer); clearTimeout(P.nextTimer); clearTimeout(P.sleepTimer);
+  clearTimeout(P.uiTimer); clearTimeout(P.nextTimer); clearTimeout(P.sleepTimer); clearInterval(P.statsTimer);
   P = null;
   root.innerHTML = '';
   root.className = 'player';
@@ -85,10 +115,10 @@ async function loadItem(item, startAt = 0) {
   flushWatch();
   const s = P;
   clearTimeout(P.nextTimer);
-  Object.assign(P, { item, ready: false, ended: false, lastSave: 0, nextQueued: false, noNext: false, seekTo: null, drag: null, external: [], counted: false, watched: 0, lastPos: null, wantStart: startAt, find: null });
+  Object.assign(P, { skipLabel: '', parts: [], skipped: new Set(), syncing: false, item, ready: false, ended: false, lastSave: 0, nextQueued: false, noNext: false, seekTo: null, drag: null, external: [], counted: false, watched: 0, lastPos: null, wantStart: startAt, find: null });
   M['time-pos'] = undefined; M.duration = undefined; M['track-list'] = [];
   const { post } = P;
-  const mine = { audioLang: prefs.audioLang, subLang: prefs.subLang, delays: {}, ...prefs.titles[post.id] };
+  const mine = { audioLang: prefs.audioLang, subLang: prefs.subLang, delays: {}, rates: {}, ...prefs.titles[post.id] };
   P.mine = mine;
   const sub = post.type === 'series' ? `${epTag(post, item)} · ${item.title}` : [post.year, post.quality].filter(Boolean).join(' · ');
   $('#title').textContent = post.name;
@@ -96,10 +126,10 @@ async function loadItem(item, startAt = 0) {
   $('#coverTitle').textContent = post.name;
   $('#coverSub').textContent = sub;
   $('#pipTitle').textContent = post.type === 'series' ? `${post.name} · ${epTag(post, item)}` : post.name;
-  $('#error').innerHTML = ''; $('#upnext').innerHTML = '';
+  $('#error').innerHTML = ''; $('#upnext').innerHTML = ''; $('#skip').innerHTML = '';
   $('#cover').classList.remove('gone');
   root.classList.add('busy');
-  $('#next').hidden = !nextItem();
+  $('#next').hidden = !nextUp();
   $('#prev').hidden = P.items.length < 2;
   closePanel();
   draw();
@@ -107,9 +137,11 @@ async function loadItem(item, startAt = 0) {
     const r = await api.load(item.url, {
       start: startAt,
       props: {
-        speed: M.speed || 1, volume: Math.round((prefs.volume ?? 1) * 100), 'sub-scale': prefs.subScale ?? 1, 'sub-pos': prefs.subPos ?? 96,
+        speed: M.speed || 1, volume: Math.round((mine.volume ?? prefs.volume ?? 1) * 100), 'sub-scale': prefs.subScale ?? 1, 'sub-pos': prefs.subPos ?? 96,
         'sub-color': prefs.subColor || '#FFFFFF', 'sub-border-style': prefs.subBox ? 'background-box' : 'outline-and-shadow',
-        'sub-delay': mine.delays[histKey(post.id, item)] || 0, 'audio-delay': 0, 'ab-loop-a': 'no', 'ab-loop-b': 'no', sid: mine.subLang ? 'auto' : 'no', aid: 'auto',
+        'sub-font': prefs.subFont || 'sans-serif', 'sub-outline-size': prefs.subOutline ?? 1.65, 'sub-shadow-offset': prefs.subShadow || 0,
+        ...PICTURE, ...mine.picture, af: soundFilter(), 'audio-channels': prefs.channels || 'auto-safe',
+        'sub-delay': mine.delays[histKey(post.id, item)] || 0, 'sub-speed': mine.rates[histKey(post.id, item)] || 1, 'audio-delay': 0, 'ab-loop-a': 'no', 'ab-loop-b': 'no', sid: mine.subLang ? 'auto' : 'no', aid: 'auto',
         alang: mine.audioLang || '', slang: mine.subLang && mine.subLang !== 'und' ? mine.subLang : '',
       },
     });
@@ -125,7 +157,36 @@ function onLoaded() {
   root.classList.remove('busy');
   showUi();
   const { item } = P;
-  setTimeout(() => { if (P && P.item === item && P.ready) autoSubs().catch(() => {}); }, 1200); // by then all tracks are listed
+  setTimeout(() => { if (P && P.item === item && P.ready) autoSubs().catch(() => {}); }, 1200);
+  setTimeout(() => { if (P && P.item === item && P.ready) findParts().catch(() => {}); }, 2500); // by then all tracks are listed
+}
+
+// Where the opening and the credits are: from the chapter names, or by listening for the music that
+// episodes of a season share.
+async function findParts() {
+  const { item, post, items } = P;
+  const ch = M['chapter-list'] || [];
+  const named = (re) => { const i = ch.findIndex((c) => re.test(c.title || '')); return i < 0 ? null : [ch[i].time, ch[i + 1] ? ch[i + 1].time : dur()]; };
+  let intro = named(/^\W*(intro|opening|op|title sequence|opening credits)\W*\d*$/i);
+  let credits = named(/^\W*((end|closing)? ?credits|ending|outro|ed)\W*\d*$/i);
+  const at = items.indexOf(item);
+  if (!(intro && credits) && post.type === 'series' && P.local && items.length > 1 && !live()) {
+    const near = items.map((x, i) => [x, Math.abs(i - at) + (x.season === item.season ? 0 : 1000)]).filter(([x]) => x !== item && !x.missing).sort((a, b) => a[1] - b[1]).map(([x]) => x.url);
+    const found = await api.episodeParts(near.slice(0, 6));
+    if (!P || P.item !== item) return;
+    if (!intro) intro = found.intro;
+    if (!credits && found.credits) credits = found.credits.map((t) => dur() - t);
+  }
+  P.parts = [intro && { kind: 'intro', from: intro[0], to: intro[1] }, credits && { kind: 'credits', from: credits[0], to: credits[1] }].filter((x) => x && x.to - x.from > 5);
+  drawChapters();
+}
+const partAt = (t) => P.parts.find((x) => t >= x.from && t < x.to - 2);
+const isEnd = (part) => Boolean(part && part.kind === 'credits' && dur() - part.to < 20); // nothing comes after these credits
+function skipPart() {
+  const part = P.ready && partAt(pos());
+  if (!part) return;
+  P.skipped.add(part);
+  if (isEnd(part)) { if (nextUp()) playNext(); else seekTo(dur()); } else seekTo(part.to);
 }
 
 // Subtitles are on, but this video has none in the viewer's language: take the best match online.
@@ -168,7 +229,7 @@ function onProp(name, value) {
     case 'duration': drawChapters(); draw(); break;
     case 'ab-loop-a': case 'ab-loop-b': draw(); break;
   }
-  if (P.panel && P.panel !== 'find' && !P.sliding && ['track-list', 'aid', 'sid', 'secondary-sid', 'chapter', 'speed', 'sub-delay', 'audio-delay', 'video-params', 'hwdec-current', 'audio-device-list'].includes(name)) openPanel(P.panel, true);
+  if (P.panel && !['find', 'marks', 'eq'].includes(P.panel) && !P.sliding && ['track-list', 'aid', 'sid', 'secondary-sid', 'chapter', 'speed', 'sub-delay', 'audio-delay', 'video-params', 'hwdec-current', 'audio-device-list'].includes(name)) openPanel(P.panel, true);
 }
 
 function onTime(t) {
@@ -183,15 +244,20 @@ function onTime(t) {
   }
   draw();
   saveProgress();
-  const next = nextItem();
-  if (next && prefs.autoNext !== false && !P.noNext && P.ready && dur() > 300 && dur() - t < 25 && !$('#upnext').innerHTML) offerNext(next, 12);
+  const next = nextUp();
+  const part = P.ready ? partAt(t) : null;
+  if (part && prefs.autoSkip && step > 0 && !isEnd(part) && !P.skipped.has(part)) { skipPart(); toast(part.kind === 'intro' ? 'Intro skipped' : 'Credits skipped'); return; }
+  const offer = next && prefs.autoNext !== false && !P.noNext && P.ready && dur() > 300 && (dur() - t < 25 || isEnd(part));
+  if (offer && !$('#upnext').innerHTML) offerNext(next, 12);
+  const label = part && !offer && !$('#upnext').innerHTML && !(isEnd(part) && !next) ? (part.kind === 'intro' ? 'Skip intro' : 'Skip credits') : '';
+  if (label !== P.skipLabel) { P.skipLabel = label; $('#skip').innerHTML = label ? `<button class="btn btn-primary skip-part" data-a="skipPart">${icon('next', 16)} ${label}</button>` : ''; }
 }
 
 function onEnd() {
   if (P.ended) return;
   P.ended = true;
   saveProgress(true);
-  const next = nextItem();
+  const next = nextUp();
   if (P.sleep === 'end') { api.close(); return; }
   if (next && prefs.autoNext !== false && !P.noNext) playNext();
   else if (!next) api.close();
@@ -199,7 +265,7 @@ function onEnd() {
 }
 
 function offerNext(next, seconds) {
-  $('#upnext').innerHTML = `<div class="upnext"><small>Up next</small><b>${esc(epTag(P.post, next))} · ${esc(next.title)}</b>
+  $('#upnext').innerHTML = `<div class="upnext"><small>Up next</small><b>${esc(next.label)}</b>
     <div class="acts"><button class="btn btn-primary btn-sm" data-a="next"><i style="animation-duration:${seconds}s"></i>${icon('play', 14)}<span>Play now</span></button>
     <button class="btn btn-glass btn-sm" data-a="stay">Watch credits</button></div></div>`;
   P.nextTimer = setTimeout(playNext, seconds * 1000);
@@ -208,6 +274,12 @@ function offerNext(next, seconds) {
 /* ---------------- progress, history, statistics ---------------- */
 const indexNow = () => P.items.indexOf(P.item);
 const nextItem = () => (P.post.type === 'series' ? P.items[indexNow() + 1] : null);
+// What follows: the next episode, or the next title of the collection.
+const nextUp = () => {
+  const item = nextItem();
+  if (item) return { item, label: `${epTag(P.post, item)} · ${item.title}` };
+  return P.queue.length ? { session: { ...P.queue[0], queue: P.queue.slice(1) }, label: P.queue[0].post.name } : null;
+};
 
 function entryFor(item, position, duration, completed) {
   const p = P.post;
@@ -225,7 +297,7 @@ function saveProgress(force = false) {
   if ((!force && now - P.lastSave < 5000) || t < 3) return;
   P.lastSave = now;
   const d = dur();
-  const completed = d > 0 && (t / d > 0.94 || (d > 600 && d - t < 45));
+  const completed = d > 0 && (t / d > 0.94 || (d > 600 && d - t < 45) || isEnd(partAt(t)));
   store(entryFor(P.item, completed ? d : t, d, completed));
   const next = completed && nextItem();
   if (next && !P.nextQueued) { // "Continue watching" then offers the next episode
@@ -248,13 +320,20 @@ function playItem(item) {
   const h = history[histKey(P.post.id, item)];
   loadItem(item, h && !h.completed ? h.position : 0);
 }
-function playNext() { if (P) playItem(nextItem()); }
+function playNext() {
+  const next = P && nextUp();
+  if (!next) return;
+  if (next.item) { playItem(next.item); return; }
+  const h = history[histKey(next.session.post.id, next.session.items[next.session.index])];
+  start({ ...next.session, startAt: h && !h.completed ? h.position : 0 });
+}
 function playPrev() { if (pos() > 5 || indexNow() < 1) seekTo(0); else playItem(P.items[indexNow() - 1]); }
 
 /* ---------------- page ---------------- */
 function render() {
   const { post } = P;
   const cover = post.backdrop || post.imageFull || post.image || art(post.name);
+  const key = (id) => { const k = keyOf(id, prefs.keys); return k ? ` (${keyName(k)})` : ''; };
   const btn = (a, ic, title, extra = '', size = 23) => `<button class="pbtn" data-a="${a}" ${extra} title="${title}" aria-label="${title}">${icon(ic, size)}</button>`;
   root.innerHTML = `
     <div class="p-cover" id="cover"><img src="${esc(cover)}" alt=""><div class="inner"><h2 id="coverTitle"></h2><p id="coverSub"></p></div></div>
@@ -266,30 +345,32 @@ function render() {
       <div class="win">${btn('minimize', 'minus', 'Minimize', '', 18)}${btn('maximize', 'square', 'Maximize or restore', '', 15)}${btn('close', 'x', 'Close player', '', 19)}</div>
     </div>
     <div class="p-bottom">
-      <div class="seek" id="seek" role="slider" aria-label="Position" tabindex="-1">
+      <div class="seek" id="seek" role="slider" aria-label="Position" tabindex="${phone && phone.tv ? 0 : -1}">
         <div class="rail"><div class="buf" id="buf"></div><div class="loop" id="loop"></div><div class="fill" id="fill"></div><div class="marks" id="marks"></div></div>
         <div class="knob" id="knob"></div>
         <div class="tip" id="tip"><img id="tipImg" alt="" hidden><span id="tipChapter"></span><b id="tipTime">0:00</b></div>
       </div>
       <div class="p-row">
-        ${btn('toggle', 'play', 'Play or pause (Space)', 'id="play"', 28)}
-        ${btn('prev', 'next', 'Previous episode (P)', 'id="prev"', 21)}
-        ${btn('back', 'rewind', `Back ${prefs.step || 10} seconds (←)`)}
-        ${btn('fwd', 'forward', `Forward ${prefs.step || 10} seconds (→)`)}
-        ${btn('next', 'next', 'Next episode (N)', 'id="next"', 21)}
-        <div class="vol">${btn('mute', 'volume', 'Mute (M)', 'id="volBtn"')}<input type="range" id="vol" min="0" max="200" step="1" aria-label="Volume"><small id="volPct"></small></div>
+        ${btn('toggle', 'play', `Play or pause${key('toggle')}`, 'id="play"', 28)}
+        ${btn('prev', 'next', `Previous episode${key('prev')}`, 'id="prev"', 21)}
+        ${btn('back', 'rewind', `Back ${prefs.step || 10} seconds${key('back')}`)}
+        ${btn('fwd', 'forward', `Forward ${prefs.step || 10} seconds${key('fwd')}`)}
+        ${btn('next', 'next', `Next episode${key('next')}`, 'id="next"', 21)}
+        <div class="vol">${btn('mute', 'volume', `Mute${key('mute')}`, 'id="volBtn"')}<input type="range" id="vol" min="0" max="200" step="1" aria-label="Volume"><small id="volPct"></small></div>
         <button class="p-time" data-a="timeMode" title="Show time left or total" id="time">0:00</button>
         <span class="p-net" id="net"></span>
         <span class="spacer"></span>
-        <button class="pbtn wide" data-a="speed" title="Playback speed ([ and ])" aria-label="Playback speed">${icon('speed', 23)}<small id="speed"></small></button>
-        ${P.items.length > 1 ? btn('eps', 'list', post.type === 'series' ? 'Episodes (E)' : 'Files (E)') : ''}
-        ${btn('audio', 'music', 'Audio (A)')}
-        ${btn('subs', 'cc', 'Subtitles (C)', 'id="ccBtn"')}
-        ${btn('video', 'sliders', 'Picture and tools (V)')}
-        ${btn('pip', 'pip', 'Picture in picture (I)', '', 21)}
-        ${btn('fs', 'expand', 'Full screen (F)', 'id="fs"', 21)}
+        <button class="pbtn wide" data-a="speed" title="Playback speed" aria-label="Playback speed">${icon('speed', 23)}<small id="speed"></small></button>
+        ${P.items.length > 1 ? btn('eps', 'list', `${post.type === 'series' ? 'Episodes' : 'Files'}${key('eps')}`) : ''}
+        ${btn('audio', 'music', `Audio${key('audio')}`)}
+        ${btn('subs', 'cc', `Subtitles${key('subs')}`, 'id="ccBtn"')}
+        ${btn('video', 'sliders', `Picture and tools${key('video')}`)}
+        ${btn('pip', 'pip', `Picture in picture${key('pip')}`, '', 21)}
+        ${btn('fs', 'expand', `Full screen${key('fs')}`, 'id="fs"', 21)}
       </div>
     </div>
+    <div id="skip"></div>
+    <div id="stats"></div>
     <div id="panel"></div>
     <div id="upnext"></div>
     <div id="error"></div>
@@ -333,7 +414,9 @@ function draw() {
 
 function drawChapters() {
   const d = dur();
-  $('#marks').innerHTML = d ? (M['chapter-list'] || []).filter((c) => c.time > 1).map((c) => `<i style="left:${(c.time / d) * 100}%"></i>`).join('') : '';
+  $('#marks').innerHTML = d ? (M['chapter-list'] || []).filter((c) => c.time > 1).map((c) => `<i style="left:${(c.time / d) * 100}%"></i>`).join('')
+    + P.parts.map((x) => `<i class="part" style="left:${(x.from / d) * 100}%;width:${((x.to - x.from) / d) * 100}%"></i>`).join('')
+    + marks().map((m) => `<i class="mark" style="left:${(m.t / d) * 100}%"></i>`).join('') : '';
 }
 
 function syncPlay() {
@@ -348,21 +431,30 @@ function syncVolume() {
   $('#volPct').textContent = `${v}%`;
   $('#volBtn').innerHTML = icon(v === 0 ? 'mute' : v < 50 ? 'volumeLow' : 'volume', 23);
   clearTimeout(syncVolume.t);
-  if (!M.mute && M.volume != null) syncVolume.t = setTimeout(() => savePrefs({ volume: Math.min(1, M.volume / 100) }), 600); // a boost is for this session only
+  if (!M.mute && M.volume != null) syncVolume.t = setTimeout(() => { if (P && P.mine && P.mine.volume != null) { if (P.mine.volume !== M.volume / 100) pickFor({ volume: M.volume / 100 }); } else savePrefs({ volume: Math.min(1, M.volume / 100) }); }, 600); // a boost is only kept for a title with its own volume
+}
+
+// Subtitles move up while the controls are on the screen. mpv counts the distance on a picture 720 high.
+function liftSubs(up) {
+  const seek = up && !pip && $('#seek');
+  const free = seek ? (innerHeight - seek.getBoundingClientRect().top) / innerHeight - (100 - (M['sub-pos'] ?? 96)) / 100 : 0;
+  const margin = Math.max(34, Math.round(free * 720) + 10);
+  if ((M['sub-margin-y'] ?? 34) !== margin) set('sub-margin-y', margin);
 }
 
 function showUi() {
   if (!P) return;
+  if (P.ready) liftSubs(true);
   root.classList.add('ui');
   root.classList.remove('idle');
   clearTimeout(P.uiTimer);
   P.uiTimer = setTimeout(() => {
     if (!P || M.pause || P.panel || P.drag != null || !P.ready || (!phone && root.querySelector('.p-bottom:hover, .p-top:hover'))) return;
     hideUi();
-  }, phone ? 4000 : 2600);
+  }, phone ? (phone.tv ? 6000 : 4000) : 2600);
 }
 
-function hideUi() { root.classList.remove('ui'); root.classList.add('idle'); }
+function hideUi() { if (phone && document.activeElement) document.activeElement.blur(); root.classList.remove('ui'); root.classList.add('idle'); liftSubs(false); }
 
 function flash(name, text = '') {
   root.querySelectorAll('.flash').forEach((x) => x.remove());
@@ -411,6 +503,63 @@ function setSleep(v) {
   P.sleep = v;
   if (typeof v === 'number') P.sleepTimer = setTimeout(() => { set('pause', true); toast('Sleep timer: paused'); if (P) P.sleep = null; }, v * 60000);
 }
+/* bookmarks */
+const marks = () => (P.item && allMarks[histKey(P.post.id, P.item)]) || [];
+function saveMarks(list) {
+  const key = histKey(P.post.id, P.item);
+  allMarks[key] = list.sort((a, b) => a.t - b.t);
+  window.lf.store.setMarks(key, list).catch((e) => toast(e.message, 'err'));
+  drawChapters();
+  if (P.panel === 'marks') openPanel('marks', true);
+}
+function bookmark(name = '') {
+  if (!P.ready || !dur()) return;
+  saveMarks([...marks(), { t: Math.round(pos() * 10) / 10, name }]);
+  toast(`Bookmark at ${fmtTime(pos())}`);
+}
+// "1:02:03", "62:03", or "62" for minute 62.
+function readTime(text) {
+  const p = text.trim().split(':').map((x) => (/^\d+(\.\d+)?$/.test(x.trim()) ? Number(x) : NaN));
+  if (!p.length || p.length > 3 || p.some(Number.isNaN)) return null;
+  return p.length === 1 ? p[0] * 60 : p.reduce((s, x) => s * 60 + x, 0);
+}
+
+async function matchVoices() {
+  if (P.syncing) return;
+  const { item } = P;
+  P.syncing = true;
+  openPanel('subs', true);
+  try {
+    const r = await api.syncSubtitle();
+    if (!r || !P || P.item !== item) return;
+    M['sub-delay'] = r.delay; M['sub-speed'] = r.speed;
+    setSubDelay(r.delay, r.speed);
+    toast(Math.abs(r.delay) < 0.15 && r.speed === 1 ? 'This subtitle already fits' : `Subtitle moved by ${r.delay > 0 ? '+' : ''}${r.delay.toFixed(1)} s${r.speed === 1 ? '' : ' and fitted to the speed of this video'}`);
+  } catch (e) { if (P && P.item === item && e.message !== 'Stopped') toast(e.message, 'err'); } finally {
+    if (P && P.item === item) { P.syncing = false; if (P.panel === 'subs') openPanel('subs', true); }
+  }
+}
+
+function toggleStats() {
+  clearInterval(P.statsTimer);
+  P.statsTimer = null;
+  if ($('#stats').innerHTML) { $('#stats').innerHTML = ''; return; }
+  const paint = async () => {
+    const s = await api.stats().catch(() => ({}));
+    if (!P || !P.statsTimer) return;
+    const kb = (v) => (v ? `${(v / 1e6).toFixed(1)} Mbit/s` : '—');
+    const v = M['video-params'] || {};
+    const rows = [['Picture', [v.w ? `${v.w}×${v.h}` : '', M['video-codec'], v.gamma].filter(Boolean).join(' · ')], ['Decoder', s['hwdec-current'] && s['hwdec-current'] !== 'no' ? s['hwdec-current'] : 'processor'],
+      ['Output', [s['current-vo'], s['current-gpu-context'], s['current-ao']].filter(Boolean).join(' · ')], ['Frame rate', `${(s['estimated-vf-fps'] || M['container-fps'] || 0).toFixed(2)} on ${(s['display-fps'] || 0).toFixed(0)} Hz`],
+      ['Sound ahead of picture', `${Math.round((s.avsync || 0) * 1000)} ms`], ['Dropped frames', `${s['frame-drop-count'] || 0} shown late, ${s['decoder-frame-drop-count'] || 0} not decoded`],
+      ['Video data', kb(s['video-bitrate'])], ['Audio data', kb(s['audio-bitrate'])], ['Read ahead', `${Math.round(s['demuxer-cache-duration'] || 0)} s`]];
+    $('#stats').innerHTML = `<dl class="p-stats">${rows.map(([k, x]) => `<dt>${k}</dt><dd>${esc(x)}</dd>`).join('')}</dl>`;
+  };
+  P.statsTimer = setInterval(paint, 1000);
+  paint();
+}
+async function report(save) { try { if (await api.report(save)) toast(save ? 'Report saved' : 'Report copied'); } catch (e) { toast(e.message, 'err'); } }
+
 async function addSub(from) {
   try {
     if (await api.addSubtitle(from)) { toast('Subtitle added'); if (!P.mine.subLang) pickFor({ subLang: 'und' }); }
@@ -467,15 +616,31 @@ const chips = (attr, list, cur) => `<div class="chips">${list.map(([v, l]) => `<
 const tracks = (type) => (M['track-list'] || []).filter((t) => t.type === type);
 const trackLabel = (t) => [langName(t.lang), t.title].filter(Boolean).join(' · ');
 
+const eqName = () => Object.keys(EQS).find((n) => BANDS.every((_, i) => (EQS[n][i] || 0) === (prefs.eq[i] || 0))) || 'Own';
+
 const PANELS = {
   audio() {
     const list = tracks('audio');
     const dev = M['audio-device-list'] || [];
     return `<div class="col"><h4>Audio track</h4>${list.map((t) => opt(t.selected, `data-aid="${t.id}"`, trackLabel(t), `${(t.codec || '').toUpperCase()} ${t['demux-channel-count'] ? `${t['demux-channel-count']}ch` : ''}`)).join('') || '<p>No audio in this video</p>'}
+      ${phone ? '' : `<div class="acts"><button class="btn btn-glass btn-sm" data-a="addAudio">${icon('upload', 15)} Add audio file</button></div>`}
       <h4>Sound</h4>
-      ${opt(Boolean(M.af && M.af.length), 'data-t="night"', 'Even out loud and quiet parts')}
-      ${stepper('audio-delay', 'Audio delay')}</div>
+      ${opt(prefs.night, 'data-t="night"', 'Even out loud and quiet parts')}
+      ${opt(prefs.voice, 'data-t="voice"', 'Clearer voices')}
+      ${opt(P.mine.volume != null, 'data-t="ownVolume"', 'Keep a separate volume for this title')}
+      <button class="opt" data-a="eq"><span class="ck">${icon('sliders', 16)}</span><span class="l">Equalizer</span><small>${esc(eqName())}</small></button>
+      ${stepper('audio-delay', 'Audio delay')}
+      ${phone ? '' : `<div class="sl"><span>Speakers</span>${chips('channels', [['auto-safe', 'Automatic'], ['stereo', 'Stereo'], ['5.1', '5.1'], ['7.1', '7.1']], prefs.channels || 'auto-safe')}</div>`}</div>
       ${dev.length > 1 ? `<div class="col"><h4>Play through</h4>${dev.map((d) => opt((M['audio-device'] || 'auto') === d.name, `data-device="${esc(d.name)}"`, d.name === 'auto' ? 'System default' : d.description)).join('')}</div>` : ''}`;
+  },
+  eq() {
+    return `<div class="col"><div class="col-head"><button class="pbtn" data-a="audio" aria-label="Back to audio">${icon('back', 18)}</button><h4>Equalizer</h4></div>${chips('eqset', Object.keys(EQS).map((n) => [n, n]), eqName())}
+      ${BANDS.map((f, i) => { const v = prefs.eq[i] || 0; return `<label class="sl"><span>${f < 1000 ? `${f} Hz` : `${f / 1000} kHz`}</span><input type="range" data-band="${i}" min="-12" max="12" step="1" value="${v}" style="--v:${((v + 12) / 24) * 100}%"><output>${v > 0 ? '+' : ''}${v} dB</output></label>`; }).join('')}</div>`;
+  },
+  marks() {
+    return `<div class="col"><h4>Jump to a time</h4><form class="jump" data-form="jump"><input id="jumpText" placeholder="1:23:45" aria-label="Time" autocomplete="off"><button class="btn btn-primary btn-sm">Go</button></form>
+      <h4>Bookmarks</h4>${marks().map((m, i) => `<div class="opt-row"><button class="opt" data-mark="${i}"><b class="wide">${fmtTime(m.t)}</b><span class="l">${esc(m.name || 'Bookmark')}</span></button><button class="pbtn" data-unmark="${i}" title="Remove" aria-label="Remove bookmark at ${fmtTime(m.t)}">${icon('x', 15)}</button></div>`).join('') || '<p>Keep a moment to come back to it later.</p>'}
+      <form class="jump" data-form="mark"><input id="markText" placeholder="Name (optional)" aria-label="Bookmark name" maxlength="80" autocomplete="off"><button class="btn btn-glass btn-sm">Add at ${fmtTime(pos())}</button></form></div>`;
   },
   subs() {
     const list = tracks('sub');
@@ -488,12 +653,16 @@ const PANELS = {
       <button class="btn btn-glass btn-sm" data-a="addSub">${icon('upload', 15)} Add file</button></div>
       ${phone ? '' : '<p>Or drop an .srt, .ass or .vtt file on the video.</p>'}
       ${list.length > 1 ? `<h4>Second line</h4>${chips('sid2', [['no', 'Off'], ...list.filter((t) => t.id !== M.sid).map((t) => [t.id, t.title || langName(t.lang)])], second || 'no')}` : ''}</div>
-      <div class="col"><h4>Style</h4>
+      <div class="col"><h4>Style</h4>${chips('look', Object.keys(SUB_LOOKS).map((n) => [n, n]), Object.keys(SUB_LOOKS).find((n) => Object.entries(SUB_LOOKS[n]).every(([k, v]) => (prefs[k] ?? SUB_LOOKS.Standard[k]) === v)))}
       ${slider('sub-scale', 'Size', 0.5, 2.5, 0.05, M['sub-scale'] ?? 1, '×')}
       ${slider('sub-pos', 'Position', 50, 110, 1, M['sub-pos'] ?? 96, '%')}
+      ${slider('sub-outline-size', 'Outline', 0, 5, 0.1, prefs.subOutline ?? 1.65)}
+      ${slider('sub-shadow-offset', 'Shadow', 0, 4, 0.5, prefs.subShadow || 0)}
+      ${phone ? '' : `<h4>Font</h4>${chips('font', SUB_FONTS, prefs.subFont || '')}`}
       <h4>Colour</h4>${chips('color', SUB_COLORS, prefs.subColor || '#FFFFFF')}
       ${opt(prefs.subBox, 'data-t="subBox"', 'Dark box behind text')}
-      <h4>Timing</h4>${stepper('sub-delay', 'Delay')}
+      <h4>Timing</h4>${!phone && P.local && M.sid ? `<button class="btn btn-glass btn-sm add" data-a="matchVoices" ${P.syncing ? 'disabled' : ''}>${P.syncing ? '<i class="spinner"></i> Listening to the video…' : `${icon('zap', 15)} Match to the voices`}</button>` : ''}
+      ${stepper('sub-delay', 'Delay')}
       <div class="sl"><span>Sync by line</span><button class="chip" data-line="-1">Previous line now</button><button class="chip" data-line="1">Next line now</button></div>
       <p>Press when you hear a line, to move all subtitles to it.</p></div>`;
   },
@@ -502,7 +671,7 @@ const PANELS = {
     const aspect = ASPECTS.find(([a]) => a !== '-1' && Math.abs(Number(M['video-aspect-override']) - a.split(':')[0] / a.split(':')[1]) < 0.01);
     const loops = Number.isFinite(Number(M['ab-loop-a'] ?? NaN)) && M['ab-loop-a'] !== false;
     const ch = M['chapter-list'] || [];
-    return `<div class="col"><h4>Picture</h4>
+    return `<div class="col"><h4>Picture</h4>${chips('picture', Object.keys(LOOKS).map((n) => [n, n]), Object.keys(LOOKS).find((n) => ['brightness', 'contrast', 'saturation', 'gamma'].every((k, i) => (M[k] || 0) === LOOKS[n][i])))}
       <div class="sl"><span>Shape</span>${chips('aspect', ASPECTS, aspect ? aspect[0] : '-1')}</div>
       <div class="sl"><span>Rotate</span>${chips('rotate', [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']], M['video-rotate'] || 0)}</div>
       ${opt((M.panscan || 0) > 0, 'data-t="fill"', 'Fill the screen (crop black bars)')}
@@ -510,18 +679,21 @@ const PANELS = {
       ${['brightness', 'contrast', 'saturation', 'gamma'].map((n) => slider(n, n[0].toUpperCase() + n.slice(1), -50, 50, 1, M[n] || 0)).join('')}
       <button class="btn btn-glass btn-sm add" data-a="resetPicture">Reset picture</button></div>
       <div class="col"><h4>Tools</h4>
-      <button class="opt" data-a="shot"><span class="ck">${icon('camera', 16)}</span><span class="l">Take a screenshot</span><small>S</small></button>
-      <button class="opt" data-a="frameBack"><span class="ck">${icon('stepB', 16)}</span><span class="l">Previous frame</span><small>,</small></button>
-      <button class="opt" data-a="frame"><span class="ck">${icon('stepF', 16)}</span><span class="l">Next frame</span><small>.</small></button>
-      <button class="opt ${loops ? 'sel' : ''}" data-a="ab"><span class="ck">${icon('repeat', 16)}</span><span class="l">Repeat a part (A–B)</span><small>R</small></button>
+      <button class="opt" data-a="shot"><span class="ck">${icon('camera', 16)}</span><span class="l">Take a screenshot</span><small>${keyName(keyOf('shot', prefs.keys))}</small></button>
+      <button class="opt" data-a="frameBack"><span class="ck">${icon('stepB', 16)}</span><span class="l">Previous frame</span><small>${keyName(keyOf('frameBack', prefs.keys))}</small></button>
+      <button class="opt" data-a="frame"><span class="ck">${icon('stepF', 16)}</span><span class="l">Next frame</span><small>${keyName(keyOf('frame', prefs.keys))}</small></button>
+      <button class="opt ${loops ? 'sel' : ''}" data-a="ab"><span class="ck">${icon('repeat', 16)}</span><span class="l">Repeat a part (A–B)</span><small>${keyName(keyOf('ab', prefs.keys))}</small></button>
       ${opt(Boolean(M['loop-file']), 'data-t="loop"', 'Repeat the whole video')}
+      <button class="opt" data-a="marks"><span class="ck">${icon('bookmark', 16)}</span><span class="l">Bookmarks and jump to a time</span><small>${keyName(keyOf('marks', prefs.keys))}</small></button>
       <h4>Sleep timer</h4>${chips('sleep', [['', 'Off'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], ['end', 'After this']], P.sleep || '')}
       ${ch.length > 1 ? `<h4>Chapters</h4><div class="scroll">${ch.map((c, i) => opt(M.chapter === i, `data-chapter="${i}"`, c.title || `Chapter ${i + 1}`, fmtTime(c.time))).join('')}</div>` : ''}
       <h4>Video info</h4><dl>
         <dt>Video</dt><dd>${esc([v.w ? `${v.w}×${v.h}` : '', M['container-fps'] ? `${(+M['container-fps']).toFixed(2)} fps` : '', M['video-codec'] || ''].filter(Boolean).join(' · ') || '—')}</dd>
         <dt>Audio</dt><dd>${esc(M['audio-codec-name'] || '—')}</dd>
         <dt>Decoder</dt><dd>${M['hwdec-current'] && M['hwdec-current'] !== 'no' ? `Graphics card (${esc(M['hwdec-current'])})` : 'Processor'}</dd>
-        <dt>Dropped</dt><dd>${M['frame-drop-count'] || 0} frames</dd></dl></div>`;
+        <dt>Dropped</dt><dd>${M['frame-drop-count'] || 0} frames</dd></dl>
+      ${phone ? '' : `<button class="opt" data-a="stats"><span class="ck">${icon('info', 16)}</span><span class="l">Live playback details</span><small>${keyName(keyOf('stats', prefs.keys))}</small></button>
+      <div class="acts"><button class="btn btn-glass btn-sm" data-a="reportCopy">Copy report</button><button class="btn btn-glass btn-sm" data-a="reportSave">Save report</button></div>`}</div>`;
   },
   find() {
     const f = P.find;
@@ -559,7 +731,7 @@ function openPanel(kind, refresh = false) {
   $('#panel').innerHTML = `<div class="p-panel ${refresh ? 'still' : ''}">${PANELS[kind]()}</div>`;
   if (refresh) $('#panel').querySelectorAll('.col, .found-list').forEach((c, i) => { c.scrollTop = top[i] || 0; });
   else { const sel = $('#panel .eps .sel'); if (sel) sel.scrollIntoView({ block: 'center' }); }
-  root.querySelectorAll('.p-row .pbtn').forEach((b) => b.classList.toggle('open', b.dataset.a === (kind === 'find' ? 'subs' : kind)));
+  root.querySelectorAll('.p-row .pbtn').forEach((b) => b.classList.toggle('open', b.dataset.a === ({ find: 'subs', eq: 'audio', marks: 'video' }[kind] || kind)));
   if (!refresh) showUi();
 }
 function closePanel() {
@@ -610,10 +782,12 @@ async function useSub(id) {
 }
 
 const TOGGLES = {
-  night: () => set('af', M.af && M.af.length ? '' : NIGHT_AF),
+  night: () => { savePrefs({ night: !prefs.night }); set('af', soundFilter()); },
+  voice: () => { savePrefs({ voice: !prefs.voice }); set('af', soundFilter()); },
+  ownVolume: () => pickFor({ volume: P.mine.volume != null ? undefined : (M.volume ?? 100) / 100 }),
   subBox: () => { savePrefs({ subBox: !prefs.subBox }); set('sub-border-style', prefs.subBox ? 'background-box' : 'outline-and-shadow'); },
-  fill: () => set('panscan', M.panscan > 0 ? 0 : 1),
-  deinterlace: () => set('deinterlace', !M.deinterlace),
+  fill: () => { set('panscan', M.panscan > 0 ? 0 : 1); savePicture(); },
+  deinterlace: () => { set('deinterlace', !M.deinterlace); savePicture(); },
   loop: () => set('loop-file', M['loop-file'] ? 'no' : 'inf'),
 };
 
@@ -632,7 +806,10 @@ const ACTIONS = {
   find: () => { if (P.find && P.find.groups.length) openPanel('find'); else findSubs(); }, settings: () => window.lf.openSettings(),
   addSub: () => addSub(), shot: screenshot, ab: () => { loopPoint(); openPanel('video', true); },
   frame: () => command('frame-step'), frameBack: () => command('frame-back-step'),
-  resetPicture: () => { for (const n of ['brightness', 'contrast', 'saturation', 'gamma', 'panscan', 'video-rotate']) set(n, 0); set('video-aspect-override', '-1'); set('deinterlace', false); openPanel('video', true); },
+  resetPicture: () => { for (const [k, v] of Object.entries(PICTURE)) set(k, v); savePicture(); openPanel('video', true); },
+  skipPart, matchVoices, bookmark: () => bookmark(), stats: toggleStats, reportCopy: () => report(false), reportSave: () => report(true),
+  marks: () => { openPanel('marks'); const f = $('#jumpText'); if (f && !phone) f.focus(); }, eq: () => openPanel('eq'),
+  addAudio: () => api.addAudio().then((ok) => ok && toast('Audio added'), (e) => toast(e.message, 'err')),
 };
 
 const PICKS = {
@@ -643,8 +820,15 @@ const PICKS = {
   suburl: (v) => addSub(v),
   device: (v) => set('audio-device', v),
   color: (v) => { savePrefs({ subColor: v }); set('sub-color', v); },
-  aspect: (v) => set('video-aspect-override', v),
-  rotate: (v) => set('video-rotate', Number(v)),
+  font: (v) => { savePrefs({ subFont: v }); set('sub-font', v || 'sans-serif'); },
+  look: (v) => { savePrefs(SUB_LOOKS[v]); for (const [k, x] of Object.entries(SUB_LOOKS[v])) if (SUB_PROPS[k]) set(SUB_PROPS[k], x); set('sub-border-style', prefs.subBox ? 'background-box' : 'outline-and-shadow'); },
+  picture: (v) => { ['brightness', 'contrast', 'saturation', 'gamma'].forEach((k, i) => set(k, LOOKS[v][i])); savePicture(); },
+  eqset: (v) => { savePrefs({ eq: [...EQS[v]] }); set('af', soundFilter()); },
+  channels: (v) => { savePrefs({ channels: v }); set('audio-channels', v); },
+  unmark: (v) => saveMarks(marks().filter((_, i) => i !== Number(v))),
+  mark: (v) => seekTo(marks()[Number(v)].t),
+  aspect: (v) => { set('video-aspect-override', v); savePicture(); },
+  rotate: (v) => { set('video-rotate', Number(v)); savePicture(); },
   chapter: (v) => set('chapter', Number(v)),
   sleep: (v) => setSleep(v === 'end' ? v : Number(v) || null),
   t: (v) => TOGGLES[v](),
@@ -652,6 +836,7 @@ const PICKS = {
   line: (v) => { command('sub-step', Number(v)).then(() => setTimeout(() => { if (P) setSubDelay(M['sub-delay'] || 0); }, 300)); },
 };
 
+if (phone) phone.wake = showUi;
 if (phone) phone.bind({ back: () => { if (!P) return false; if (P.panel) closePanel(); else api.close(); return true; } });
 
 let clickTimer;
@@ -662,7 +847,7 @@ root.addEventListener('click', (e) => {
     const act = a.dataset.a;
     if (act === 'surface') { // wait a moment: a double click means full screen, not pause
       clearTimeout(clickTimer);
-      if (e.detail === 1) clickTimer = setTimeout(() => P && ACTIONS.surface(), 210);
+      if (e.detail === 1) clickTimer = setTimeout(() => P && (phone || P.panel || prefs.click !== 'none') && ACTIONS.surface(), 210);
     } else ACTIONS[act]();
     if (e.detail) a.blur();
     return;
@@ -678,7 +863,11 @@ root.addEventListener('click', (e) => {
 });
 root.addEventListener('submit', (e) => {
   e.preventDefault();
-  if (!P || !P.find) return;
+  if (!P) return;
+  const kind = e.target.dataset.form;
+  if (kind === 'mark') { bookmark($('#markText').value.trim()); return; }
+  if (kind === 'jump') { const t = readTime($('#jumpText').value); if (t == null) toast('Write a time like 1:23:45', 'err'); else { seekTo(t); closePanel(); } return; }
+  if (!P.find) return;
   P.find.text = $('#findText').value.trim() || searchName();
   P.find.lang = $('#findLang').value;
   savePrefs({ subSearchLang: P.find.lang });
@@ -691,8 +880,10 @@ root.addEventListener('dblclick', (e) => {
 });
 root.addEventListener('mousemove', (e) => { if (!phone && (e.movementX || e.movementY)) showUi(); });
 root.addEventListener('mouseleave', () => { if (P && pip) root.classList.remove('ui'); });
-root.addEventListener('wheel', (e) => { if (P && !e.target.closest('.p-panel')) setVolume((M.volume ?? 100) + (e.deltaY < 0 ? 5 : -5)); }, { passive: true });
+root.addEventListener('wheel', (e) => { if (!P || e.target.closest('.p-panel') || prefs.wheel === 'none') return; if (prefs.wheel === 'seek') skip(e.deltaY < 0 ? 1 : -1); else setVolume((M.volume ?? 100) + (e.deltaY < 0 ? 5 : -5)); }, { passive: true });
 root.addEventListener('input', (e) => {
+  const band = e.target.closest('[data-band]');
+  if (band) { const v = Number(band.value); band.style.setProperty('--v', `${((v + 12) / 24) * 100}%`); band.nextElementSibling.textContent = `${v > 0 ? '+' : ''}${v} dB`; return; }
   const el = e.target.closest('[data-prop]');
   if (!el) return;
   const v = Number(el.value);
@@ -702,11 +893,15 @@ root.addEventListener('input', (e) => {
   el.nextElementSibling.textContent = `${+v.toFixed(2)}${{ 'sub-scale': '×', 'sub-pos': '%' }[el.dataset.prop] || ''}`;
 });
 root.addEventListener('change', (e) => {
+  const band = e.target.closest('[data-band]');
+  if (band) { const eq = BANDS.map((_, i) => prefs.eq[i] || 0); eq[band.dataset.band] = Number(band.value); savePrefs({ eq }); set('af', soundFilter()); openPanel('eq', true); return; }
   const el = e.target.closest('[data-prop]');
   if (!el) return;
   P.sliding = false;
-  const key = { 'sub-scale': 'subScale', 'sub-pos': 'subPos' }[el.dataset.prop];
+  const key = Object.keys(SUB_PROPS).find((k) => SUB_PROPS[k] === el.dataset.prop);
   if (key) savePrefs({ [key]: Number(el.value) });
+  else if (el.dataset.prop in PICTURE) savePicture();
+  openPanel(P.panel, true);
 });
 
 // Drop a subtitle on the video to use it.
@@ -717,22 +912,29 @@ document.addEventListener('drop', (e) => {
   if (P && f) addSub(window.lf.pathOf(f));
 });
 
-const KEYS = {
-  ' ': toggle, k: toggle, arrowleft: () => skip(-1), j: () => skip(-1), arrowright: () => skip(1), l: () => skip(1),
-  arrowup: () => setVolume((M.volume ?? 100) + 5), arrowdown: () => setVolume((M.volume ?? 100) - 5), m: ACTIONS.mute, f: ACTIONS.fs,
-  n: ACTIONS.next, p: playPrev, e: ACTIONS.eps, a: ACTIONS.audio, c: ACTIONS.subs, v: ACTIONS.video, i: () => api.window(pip ? 'full' : 'pip'),
-  s: screenshot, r: loopPoint, ',': ACTIONS.frameBack, '.': ACTIONS.frame,
-  '[': () => setSpeed((M.speed || 1) - 0.25), ']': () => setSpeed((M.speed || 1) + 0.25), backspace: () => setSpeed(1),
-  z: () => nudge('sub-delay', -0.1, 'Subtitles'), x: () => nudge('sub-delay', 0.1, 'Subtitles'),
-  home: () => seekTo(0), pageup: () => jumpChapter(1), pagedown: () => jumpChapter(-1),
-  escape: () => { if (P.panel) closePanel(); else if (fullscreen) api.window('fullscreen'); else if (pip) api.window('full'); else api.close(); },
+// What a shortcut does when it is not simply one of ACTIONS. The keys are in keys.js.
+const BY_KEY = {
+  toggle, prev: playPrev, pip: () => api.window(pip ? 'full' : 'pip'), shot: screenshot, ab: loopPoint,
+  volUp: () => setVolume((M.volume ?? 100) + 5), volDown: () => setVolume((M.volume ?? 100) - 5),
+  slower: () => setSpeed((M.speed || 1) - 0.25), faster: () => setSpeed((M.speed || 1) + 0.25), normal: () => setSpeed(1),
+  subEarlier: () => nudge('sub-delay', -0.1, 'Subtitles'), subLater: () => nudge('sub-delay', 0.1, 'Subtitles'),
+  subToggle: () => { if (M.sid) { P.lastSid = M.sid; set('sid', 'no'); M.sid = false; flash('cc', 'Off'); } else if (tracks('sub').length) { set('sid', P.lastSid || 'auto'); flash('cc', 'On'); } },
+  start: () => seekTo(0), chapterNext: () => jumpChapter(1), chapterPrev: () => jumpChapter(-1),
 };
+let KEYS = {};
+function buildKeys() {
+  KEYS = {
+    k: toggle, j: () => skip(-1), l: () => skip(1), // as on YouTube, unless the viewer chose them for something else
+    escape: () => { if (P.panel) closePanel(); else if (fullscreen) api.window('fullscreen'); else if (pip) api.window('full'); else api.close(); },
+  };
+  for (const [id] of SHORTCUTS) { const k = keyOf(id, prefs.keys); if (k) KEYS[k] = BY_KEY[id] || ACTIONS[id]; }
+}
 function jumpChapter(by) { const n = (M['chapter-list'] || []).length; if (n) set('chapter', Math.max(0, Math.min(n - 1, (M.chapter || 0) + by))); }
 
 document.addEventListener('keydown', (e) => {
   if (!P || e.ctrlKey || e.altKey || e.metaKey) return;
   const k = e.key.toLowerCase();
-  if (e.target.closest('.find-bar input, .find-bar select')) { if (k === 'escape') closePanel(); return; }
+  if (e.target.closest('input:not([type=range]), select')) { if (k === 'escape') closePanel(); return; }
   if (e.target.closest('input[type=range]') && k.startsWith('arrow')) return;
   if (k === ' ' && e.target.closest('button')) return; // Space on a focused button presses it
   if (/^[0-9]$/.test(k)) { if (dur()) seekTo((dur() * Number(k)) / 10); }

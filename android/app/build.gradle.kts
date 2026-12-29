@@ -7,11 +7,11 @@ android {
         applicationId = "net.localflix.share"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
     buildTypes {
-        // The published APK: phones only. x86_64 is for the emulator.
+        // The published APK: phones and TVs. x86_64 is for the emulator.
         release {
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             // Updates install over each other only while the same key signs them: always build releases on the same computer.

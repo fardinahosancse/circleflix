@@ -37,7 +37,7 @@ class Library {
     this.tmdb = tmdb; // () => a lookup function, or null when TMDB is not connected
     this.notify = notify;
     fs.mkdirSync(this.art, { recursive: true });
-    this.data = { roots: [], files: {}, titles: {} };
+    this.data = { roots: [], files: {}, titles: {}, skip: [] };
     try { this.data = { ...this.data, ...JSON.parse(fs.readFileSync(this.file, 'utf8')) }; } catch { /* first run: the index can always be rebuilt */ }
     this.frames = new Queue(2);
     this.lookups = new Queue(3);
@@ -51,6 +51,7 @@ class Library {
   /* ---------- persistence ---------- */
   changed() {
     this.groups = null;
+    if (this.closed) return; // work that was still running when the app closed
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.flush(), 1500);
     if (!this.noteTimer) this.noteTimer = setTimeout(() => { this.noteTimer = null; this.notify(this.status()); }, 700);
@@ -63,7 +64,7 @@ class Library {
   status() {
     return {
       roots: this.data.roots.map((r) => ({ path: r, online: fs.existsSync(r) })), files: Object.keys(this.data.files).length,
-      scanning: Boolean(this.scanning), pending: this.pending, hidden: Object.values(this.data.titles).filter((t) => t.hidden).length,
+      skip: this.data.skip, duplicates: this.duplicates().length, scanning: Boolean(this.scanning), pending: this.pending, hidden: Object.values(this.data.titles).filter((t) => t.hidden).length,
     };
   }
 
@@ -86,6 +87,17 @@ class Library {
     for (const f of Object.values(this.data.files)) if (!this.rootOf(f.path)) delete this.data.files[f.id];
     this.watch();
     this.changed();
+  }
+
+  // Folders inside the library whose videos are left out.
+  setSkipped(dir, skip) {
+    const full = path.resolve(String(dir));
+    if (skip && !this.rootOf(full)) throw new Error('Choose a folder inside one of your library folders.');
+    if (skip && this.data.roots.some((r) => fileId(r) === fileId(full))) throw new Error('This is a library folder. Remove it from the list instead.');
+    this.data.skip = this.data.skip.filter((d) => fileId(d) !== fileId(full));
+    if (skip) this.data.skip.push(full);
+    this.changed();
+    return this.scan();
   }
 
   rootOf(file) {
@@ -142,7 +154,7 @@ class Library {
     }
     for (const e of entries) {
       const full = path.join(dir, e.name);
-      if (e.isDirectory()) { if (!SKIP_DIR.test(e.name)) await this.walk(full, seen, depth + 1); }
+      if (e.isDirectory()) { if (!SKIP_DIR.test(e.name) && !this.data.skip.some((d) => fileId(d) === fileId(full))) await this.walk(full, seen, depth + 1); }
       else if (e.isFile() && VIDEO_EXT.test(e.name)) {
         try { this.see(full, await fs.promises.stat(full), seen); } catch { /* vanished while scanning */ }
       }
@@ -184,6 +196,27 @@ class Library {
     return groups;
   }
 
+  // The same film or episode more than once: [{ id, name, files: [{ path, size, width, height, online }] }].
+  duplicates() {
+    const out = [];
+    for (const g of this.build().values()) {
+      const same = new Map();
+      for (const x of g.files) {
+        const part = /\b(?:cd|dis[ck]|part|pt)[\s._-]*(\d{1,2})\b/i.exec(path.basename(x.f.path)); // a film in two files is no duplicate
+        const k = `${x.p.season ?? ''}:${x.p.episode ?? ''}:${part ? part[1] : ''}`;
+        same.set(k, [...(same.get(k) || []), x]);
+      }
+      const t = this.data.titles[g.id] || {};
+      if (t.hidden) continue;
+      const name = (t.fix || {}).title || (t.meta || {}).name || g.title;
+      for (const list of same.values()) if (list.length > 1) {
+        const { season, episode } = list[0].p;
+        out.push({ id: g.id, name: g.kind === 'series' ? `${name} S${season} E${episode}` : name, files: list.map(({ f }) => ({ path: f.path, size: f.size, width: f.width || 0, height: f.height || 0 })).sort((a, b) => b.height - a.height || b.size - a.size) });
+      }
+    }
+    return out;
+  }
+
   title(id) { return this.data.titles[id] || (this.data.titles[id] = {}); }
 
   idOf(file) { return fileId(file); }
@@ -194,8 +227,9 @@ class Library {
     const t = this.data.titles[g.id] || {};
     const m = t.meta || {};
     const fix = t.fix || {};
+    const own = t.own || {}; // details the user wrote
     const first = g.files[0].f;
-    const name = fix.title || m.name || g.title;
+    const name = own.name || fix.title || m.name || g.title;
     const frame = first.cloud || first.bad ? '' : `lf://frame/${first.id}?${Math.round(first.mtime)}`;
     const art = (file) => (file ? `lf://art/${file}` : '');
     const series = g.kind === 'series';
@@ -211,9 +245,9 @@ class Library {
       };
     });
     return {
-      id: g.id, local: true, type: series ? 'series' : 'singleVideo', name, title: name, year: fix.year || m.year || g.year,
-      image: art(t.poster) || frame, imageSm: art(t.poster) || frame, noPoster: !t.poster, backdrop: art(t.backdrop) || frame, logo: fix.title ? '' : art(t.logo),
-      imdb: m.imdb || '', metaData: m.description || '', genres: m.genres || [], rating: m.rating || '', cast: m.cast || [], director: m.director || [],
+      id: g.id, local: true, type: series ? 'series' : 'singleVideo', name, title: name, year: own.year || fix.year || m.year || g.year, edited: Boolean(t.own),
+      image: art(t.poster) || frame, imageSm: art(t.poster) || frame, noPoster: !t.poster, backdrop: art(t.backdrop) || frame, logo: fix.title || own.name ? '' : art(t.logo),
+      imdb: m.imdb || '', metaData: own.description || m.description || '', genres: own.genres || m.genres || [], rating: m.rating || '', cast: m.cast || [], director: m.director || [],
       watchTime: series ? m.runtime || '' : first.duration ? `${Math.round(first.duration / 60)} min` : m.runtime || '',
       quality: height >= 2160 ? '4K' : height ? `${height}p` : g.files[0].p.quality, addedAt: Math.max(...g.files.map((x) => x.f.added)),
       missing: items.every((x) => x.missing), parsed: { title: g.title, year: g.year }, items,
@@ -337,6 +371,22 @@ class Library {
     return Boolean(t.meta);
   }
 
+  // Details written by the user win over every catalog. Without `own` they are removed again.
+  edit(id, own) {
+    if (!this.build().has(id)) throw new Error('This title is no longer in the library');
+    const t = this.title(id);
+    if (!own) delete t.own;
+    else {
+      const name = String(own.name || '').trim().slice(0, 200);
+      if (!name) throw new Error('Title is required');
+      t.own = {
+        name, year: (String(own.year || '').match(/^(19|20)\d{2}$/) || [''])[0], description: String(own.description || '').trim().slice(0, 4000),
+        genres: [].concat(own.genres || []).map((g) => String(g).trim().slice(0, 40)).filter(Boolean).slice(0, 12),
+      };
+    }
+    this.changed();
+  }
+
   async setPoster(id, file) {
     if (!this.build().has(id)) throw new Error('This title is no longer in the library');
     await this.saveImage(id, 'poster', await fs.promises.readFile(file));
@@ -357,6 +407,7 @@ class Library {
   close() {
     for (const w of this.watchers.values()) w.close();
     clearTimeout(this.watchTimer);
+    this.closed = true;
     this.flush();
   }
 }

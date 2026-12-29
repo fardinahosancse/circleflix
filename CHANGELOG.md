@@ -2,6 +2,31 @@
 
 All notable changes to LocalFlix (CircleFlix in version 1) are listed here.
 
+## 2.1.0
+
+### Player
+- Match a subtitle to the voices: LocalFlix listens to the video and moves the subtitle, also for another frame rate
+- Skip intros and credits, with a button or by itself; the next episode is offered when the credits begin
+- Bookmarks, jump to a time, live playback details, a report for problems
+- Equalizer, clearer voices, speaker layout, external audio files, separate volume per title
+- Subtitle font, outline, shadow and ready-made styles; picture settings are remembered per title
+- Own keyboard shortcuts, mouse click and wheel, "ask me" before continuing
+- Three picture quality levels, read-ahead size, mpv scripts and shaders as add-ons
+
+### Library
+- Collections, played one after another, with M3U import and export
+- Edit title, year, genres and description yourself
+- Leave out folders, list duplicates, check files for damage
+- Private session, limited history, size of text and buttons; the window opens maximized if it was closed that way
+
+### LocalCast Share 1.1.0
+- Android TV: starts from the TV's home screen and works with the remote control
+- Outline, shadow and speed of subtitles work on the phone too
+
+### Design
+- Quieter pages: neutral greys, one accent colour, fewer frames and effects, settings in two columns
+- Subtitles move up while the controls are visible
+
 ## 2.0.0 — 2026-12-29
 
 CircleFlix is now **LocalFlix**: your own library first, with an optional provider. The installer replaces

@@ -22,22 +22,27 @@ const OBSERVE = [
   'seeking', 'paused-for-cache', 'demuxer-cache-time', 'cache-speed', 'eof-reached', 'sub-delay', 'audio-delay', 'sub-scale', 'sub-pos',
   'sub-color', 'panscan', 'video-aspect-override', 'video-rotate', 'deinterlace', 'brightness', 'contrast', 'saturation', 'gamma',
   'ab-loop-a', 'ab-loop-b', 'loop-file', 'hwdec-current', 'video-params', 'video-codec', 'audio-codec-name', 'container-fps', 'frame-drop-count',
-  'video-bitrate', 'audio-device', 'audio-device-list', 'af', 'media-title', 'seekable',
+  'video-bitrate', 'audio-device', 'audio-device-list', 'af', 'media-title', 'seekable', 'sub-speed', 'sub-outline-size', 'audio-channels',
 ];
 
+// Picture quality: how much work the graphics card does to scale and smooth the picture.
+const QUALITY = { light: ['--profile=fast'], normal: [], high: ['--profile=high-quality'] };
+
 class Mpv extends EventEmitter {
-  constructor({ wid, hwdec }) {
+  // `ahead`: how much of a video is read in advance, in MB. `scripts`, `shaders`: files the user switched on, see addons.js.
+  constructor({ wid, hwdec, quality = 'normal', ahead = 512, scripts = [], shaders = [] }) {
     super();
     this.pipe = process.platform === 'win32' ? `\\\\.\\pipe\\localflix-${crypto.randomUUID()}` : `/tmp/localflix-${crypto.randomUUID()}.sock`;
     this.pending = new Map();
     this.seq = 0;
     this.closed = false;
     this.proc = spawn(binary(), [
-      ...BASE, `--wid=${wid}`, `--input-ipc-server=${this.pipe}`, '--idle=yes', '--force-window=yes', '--keep-open=yes',
+      ...BASE, ...(QUALITY[quality] || []), `--wid=${wid}`, `--input-ipc-server=${this.pipe}`, '--idle=yes', '--force-window=yes', '--keep-open=yes',
       '--terminal=no', '--input-default-bindings=no', '--input-vo-keyboard=no', '--input-cursor=no', '--cursor-autohide=no', '--osd-level=0',
       `--hwdec=${hwdec ? 'auto-safe' : 'no'}`, '--volume-max=200', '--audio-file-auto=no', '--sub-auto=fuzzy', '--slang=', '--subs-with-matching-audio=yes',
-      '--cache=auto', '--demuxer-max-bytes=512MiB', '--demuxer-max-back-bytes=128MiB', '--demuxer-readahead-secs=300', '--network-timeout=20',
+      '--cache=auto', `--demuxer-max-bytes=${ahead}MiB`, `--demuxer-max-back-bytes=${Math.round(ahead / 4)}MiB`, '--demuxer-readahead-secs=300', '--network-timeout=20',
       '--audio-client-name=LocalFlix', '--screenshot-format=png',
+      ...scripts.map((f) => `--scripts-append=${f}`), ...shaders.map((f) => `--glsl-shaders-append=${f}`),
     ], { windowsHide: true, stdio: 'ignore' });
     this.proc.on('error', (e) => this.end(e.code === 'ENOENT' ? 'The mpv player is missing. Reinstall LocalFlix.' : e.message));
     this.proc.on('exit', () => this.end('The player stopped unexpectedly.'));
@@ -128,4 +133,18 @@ function grab(file, out, { start = '18%', width = 640 } = {}) {
   });
 }
 
-module.exports = { Mpv, grab };
+// Reads a whole file without showing it. Resolves the problems mpv reported; none means it is intact.
+// Picture and sound are read apart: together, mpv would wait at a gap in the file for one to catch up.
+async function verify(file, signal) {
+  const read = (options) => new Promise((resolve, reject) => {
+    execFile(binary(), [...BASE, '--vo=null', '--ao=null', '--ao-null-untimed=yes', '--untimed', '--sid=no', '--sub-auto=no', '--audio-display=no', '--hwdec=no', '--msg-level=all=error', ...options, '--', file],
+      { windowsHide: true, signal, maxBuffer: 32e6 }, (e, out, err) => {
+        if (signal && signal.aborted) { reject(new Error('Stopped')); return; }
+        const lines = `${out}\n${err}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        resolve(lines.length || !e ? lines : ['The file could not be opened.']);
+      });
+  });
+  return [...new Set((await Promise.all([read(['--aid=no']), read(['--vid=no'])])).flat())];
+}
+
+module.exports = { verify, Mpv, grab, binary, BASE };

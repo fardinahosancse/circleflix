@@ -4,44 +4,78 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { Store } = require('../src/main/store');
+const m3u = require('../src/main/m3u');
+const { Addons } = require('../src/main/addons');
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lf-store-'));
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lf-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  return dir;
+}
+function fresh(t) {
+  const store = new Store(temp(t));
+  store.saveProfile({ name: 'Ada' });
+  t.after(() => clearTimeout(store.timer));
+  return store;
+}
 
-test('CircleFlix 1.x data is carried over and the old file stays untouched', () => {
-  const dir = tmp();
-  const old = path.join(dir, 'circleflix-data.json');
-  const v1 = JSON.stringify({
-    history: { '5:0:0': { key: '5:0:0', postId: 5, position: 10, duration: 100 } }, list: { 5: { id: 5 } }, downloads: { u: { url: 'u' } },
-    profile: { name: 'Ana', picture: '', createdAt: 1 }, stats: { seconds: 90, byHour: Array(24).fill(1), byCat: {}, byTitle: {}, byType: { movie: 90, series: 0 } }, prefs: { theme: 'light', volume: 0.4 },
-  });
-  fs.writeFileSync(old, v1);
-  const s = new Store(path.join(dir, 'new'), old).snapshot();
-  assert.equal(s.profile.name, 'Ana');
-  assert.equal(s.history['5:0:0'].position, 10);
-  assert.equal(s.stats.seconds, 90);
-  assert.deepStrictEqual(s.stats.byDay, {});
-  assert.equal(s.prefs.theme, 'light');
-  assert.equal(s.settings.provider, 'circleflix');
-  assert.equal(s.settings.online, true);
-  assert.equal(fs.readFileSync(old, 'utf8'), v1);
-  assert.equal(new Store(path.join(dir, 'new'), old).snapshot().profile.name, 'Ana');
+test('a private session writes nothing down, a phone keeps its own history', (t) => {
+  const s = fresh(t);
+  const phone = s.forDevice({ profile: s.active });
+  s.isPrivate = true;
+  s.upsertHistory({ key: 'a', postId: 'a' });
+  s.addWatch({ seconds: 30, play: true, name: 'A' });
+  s.setPrefs({ titles: { a: { subLang: 'en' } }, step: 30 });
+  assert.deepEqual([s.me.history, s.me.stats.seconds, s.me.prefs.titles, s.me.prefs.step], [{}, 0, {}, 30]);
+  phone.upsertHistory({ key: 'b', postId: 'b' });
+  assert.deepEqual(Object.keys(s.me.history), ['b']);
 });
 
-test('profiles keep separate history; new installs start offline', () => {
-  const s = new Store(tmp());
-  assert.equal(s.snapshot().settings.provider, null);
-  assert.equal(s.snapshot().settings.online, false);
-  const a = s.saveProfile({ name: 'A' });
-  s.upsertHistory({ key: 'x', position: 5 });
-  s.addWatch({ seconds: 60, play: true, name: 'X', type: 'movie' });
-  s.addWatch({ seconds: 30, name: 'X', type: 'movie' });
-  const b = s.saveProfile({ name: 'B' });
-  assert.deepStrictEqual(s.snapshot().history, {});
-  s.useProfile(a);
-  assert.equal(s.snapshot().stats.byTitle.X.plays, 1);
-  assert.equal(s.snapshot().stats.byTitle.X.sec, 90);
-  s.deleteProfile(b);
-  assert.throws(() => s.deleteProfile(a), /last profile/);
-  assert.throws(() => s.useProfile('__proto__'));
+test('old history is dropped after the time the profile chose', (t) => {
+  const s = fresh(t);
+  s.me.history = { old: { updatedAt: Date.now() - 40 * 864e5 }, new: { updatedAt: Date.now() } };
+  s.setPrefs({ step: 5 });
+  assert.equal(Object.keys(s.me.history).length, 2);
+  s.setPrefs({ keepDays: 30 });
+  assert.deepEqual(Object.keys(s.me.history), ['new']);
+});
+
+test('bookmarks are sorted and checked', (t) => {
+  const s = fresh(t);
+  s.setMarks('k', [{ t: 9, name: 'b' }, { t: 'x' }, { t: 2 }]);
+  assert.deepEqual(s.me.marks.k, [{ t: 2, name: '' }, { t: 9, name: 'b' }]);
+  s.setMarks('k', []);
+  assert.deepEqual(s.me.marks, {});
+  assert.throws(() => s.setMarks('__proto__', [{ t: 1 }]));
+});
+
+test('collections survive a restart', (t) => {
+  const s = fresh(t);
+  const id = s.saveCollection({ name: ' Weekend ', items: [{ id: 'a', name: 'A', secret: 1 }, {}] });
+  s.saveCollection({ id, name: 'Sunday' });
   s.flush();
+  const again = new Store(path.dirname(s.file));
+  assert.equal(again.me.collections[id].name, 'Sunday');
+  assert.deepEqual(again.me.collections[id].items, [{ id: 'a', name: 'A' }]);
+  assert.throws(() => again.saveCollection({ id: 'nope', name: 'x' }));
+});
+
+test('playlists: relative files, addresses and names go both ways', () => {
+  const dir = path.resolve('/films');
+  const items = [{ title: 'One, two', url: path.join(dir, 'a', 'one.mkv'), duration: 60 }, { title: 'Net', url: 'https://example.com/x.mp4' }, { title: 'Far', url: path.resolve('/other/far.mkv') }];
+  const text = m3u.write(items, dir);
+  assert.match(text, /#EXTINF:60,One, two\r\na[\\/]one\.mkv/);
+  assert.deepEqual(m3u.read(`\uFEFF${text}`, dir), items.map(({ title, url }) => ({ title, url })));
+  assert.deepEqual(m3u.read('b.mkv', dir), [{ title: 'b', url: path.join(dir, 'b.mkv') }]);
+});
+
+test('add-ons are off until switched on', (t) => {
+  const dir = temp(t);
+  for (const n of ['a.lua', 'b.glsl', 'notes.txt']) fs.writeFileSync(path.join(dir, n), '');
+  const settings = { addons: ['gone.lua'] };
+  const a = new Addons(dir, () => settings);
+  assert.deepEqual(a.files(), { scripts: [], shaders: [] });
+  a.toggle('b.glsl', true);
+  assert.deepEqual(settings.addons, ['b.glsl']);
+  assert.deepEqual(a.files(), { scripts: [], shaders: [path.join(dir, 'b.glsl')] });
 });

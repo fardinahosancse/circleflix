@@ -1,6 +1,6 @@
 # LocalCast Share
 
-LocalFlix on an Android phone, played from your computer over the home network.
+LocalFlix on an Android phone or TV, played from your computer over the home network.
 
 ```
 Computer (LocalFlix)                            Phone (LocalCast Share)
@@ -28,6 +28,16 @@ Off until it is switched on in Settings. TCP and UDP port 8420.
 - **Not encrypted.** A computer at home has no certificate, so use it only in a Wi-Fi you trust.
 
 `src/renderer/phone.js` gives the desktop's pages the same `window.lf` over the network, and `phone.css` lays them out for a phone. A change in the pages needs no new app.
+
+## On a TV
+
+The same APK. It appears on the TV's home screen and uses the desktop's layout, larger (`tv.css`). `tv.js` moves the focus with the arrow keys. In the player, left and right jump, OK pauses or presses *Skip intro*, up or down opens the controls, and the play and skip keys of the remote control work too.
+
+To try it on a phone emulator, use a debug build:
+
+```
+adb shell am start -S -n net.localflix.share/.MainActivity --ez tv true
+```
 
 ## The app (`android/`)
 

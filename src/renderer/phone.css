@@ -58,7 +58,7 @@
 .phone .hero-actions .btn-primary { flex: 1 1 100%; } .phone .hero-actions .btn { flex: 1; }
 .phone .episodes { padding: 0 var(--pad) 30px; } .phone .ep-head { flex-wrap: wrap; gap: 10px; } .phone .ep-grid { grid-template-columns: 1fr; gap: 12px; }
 .phone .modal { width: calc(100vw - 32px); max-width: 440px; }
-.phone .set-row { flex-wrap: wrap; gap: 12px; } .phone .panels, .phone .panels.even { grid-template-columns: 1fr; } .phone .stats { grid-template-columns: 1fr 1fr; }
+.phone .set-row { flex-wrap: wrap; gap: 12px; } .phone .settings .panel { min-height: 0; padding: 24px 0; } .phone .stat { padding: 16px 0; border: 0 !important; } .phone .panels, .phone .panels.even { grid-template-columns: 1fr; } .phone .stats { grid-template-columns: 1fr 1fr; }
 .phone .prof-head { flex-wrap: wrap; } .phone .who-grid { gap: 18px; } .phone .who-grid button, .phone .who-grid .face { width: 104px; } .phone .who-grid .face { height: 104px; }
 .phone .toasts { left: 16px; right: 16px; bottom: calc(var(--nav) + var(--safe-b) + 12px); }
 

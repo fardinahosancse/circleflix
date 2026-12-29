@@ -11,6 +11,9 @@ const { Subtitles, openSubtitles, subdl } = require('./subtitles');
 const tmdb = require('./tmdb');
 const { VIDEO_EXT, cleanTitle } = require('./names');
 const providers = require('./providers');
+const m3u = require('./m3u');
+const { verify } = require('./mpv');
+const { Addons } = require('./addons');
 const pkg = require('../../package.json');
 
 let store;
@@ -20,6 +23,7 @@ let player;
 let integrations;
 let subtitles;
 let share;
+let addons;
 let win;
 
 const OVERLAY = {
@@ -53,7 +57,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: Math.min(1440, area.width),
     height: Math.min(900, area.height),
-    backgroundColor: store.me.prefs.theme === 'light' ? '#f5f5f3' : '#050910',
+    backgroundColor: store.me.prefs.theme === 'light' ? '#f5f5f3' : '#0b0c0e',
     title: 'LocalFlix',
     icon: path.join(__dirname, '..', '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     titleBarStyle: 'hidden',
@@ -61,7 +65,9 @@ function createWindow() {
     show: false,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (store.data.settings.maximized) win.maximize(); win.show(); });
+  for (const [ev, on] of [['maximize', true], ['unmaximize', false]]) win.on(ev, () => store.setSettings({ maximized: on }));
+  win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(zoom()));
   // Two window states only: the default size, or maximized/fullscreen. Dragging an edge does nothing.
   win.on('will-resize', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -74,11 +80,14 @@ function createWindow() {
     settings: () => store.data.settings,
     subtitles,
     tempDir: library.art,
+    addons,
+    partsFile: path.join(app.getPath('userData'), 'episode-parts.json'),
   });
   win.on('closed', () => { player.dispose(); app.quit(); });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
+const zoom = () => Math.min(1.75, Math.max(0.8, Number(store.data.settings.zoom) || 1));
 const send = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
 
 // lf://frame/<file id> and lf://art/<name>: images of the local library.
@@ -98,6 +107,7 @@ function handle(channel, fn) {
 function start() {
   const userData = app.getPath('userData');
   store = new Store(userData, path.join(app.getPath('appData'), 'CircleFlix', 'circleflix-data.json'));
+  addons = new Addons(path.join(userData, 'player-addons'), () => store.data.settings);
   providers.init(userData);
   providers.use(store.data.settings.online ? store.data.settings.provider : null);
   const agent = `LocalFlix v${app.getVersion()}`;
@@ -161,11 +171,43 @@ function start() {
     if (file) await library.setPoster(id, file);
     return Boolean(file);
   });
+  handle('lib:edit', (id, own) => library.edit(id, own));
+  handle('lib:duplicates', () => library.duplicates());
+  handle('lib:skipFolder', async () => { const [dir] = await pick(['openDirectory']); if (dir) library.setSkipped(dir, true); return Boolean(dir); });
+  handle('lib:unskip', (dir) => { library.setSkipped(dir, false); });
+  // One file at a time; a new check or `null` stops the running one.
+  let checking = null;
+  handle('lib:check', (file) => {
+    if (checking) checking.abort();
+    checking = null;
+    if (!file) return null;
+    if (!library.rootOf(String(file))) throw new Error('This file is not in the library');
+    checking = new AbortController();
+    return verify(file, checking.signal);
+  });
   handle('lib:hide', (id) => library.hide(id));
   handle('lib:unhideAll', () => library.unhideAll());
   handle('lib:retryArt', () => library.retryArt());
   handle('lib:reveal', (file) => { if (library.rootOf(String(file))) shell.showItemInFolder(file); });
   handle('lib:pickFile', () => pick(['openFile'], VIDEOS));
+
+  /* playlists */
+  handle('m3u:open', async () => {
+    const [file] = await pick(['openFile'], [{ name: 'Playlist', extensions: ['m3u', 'm3u8'] }]);
+    if (!file) return null;
+    if ((await fs.promises.stat(file)).size > 5e6) throw new Error('This playlist is too large.');
+    return { name: path.basename(file).replace(/\.m3u8?$/i, ''), items: m3u.read(await fs.promises.readFile(file, 'utf8'), path.dirname(file)) };
+  });
+  handle('m3u:save', async (name, items) => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('videos'), `${String(name).replace(/[<>:"/\\|?*]/g, ' ')}.m3u8`), filters: [{ name: 'Playlist', extensions: ['m3u8'] }] });
+    if (!r.canceled) await fs.promises.writeFile(r.filePath, m3u.write(items, path.dirname(r.filePath)));
+    return !r.canceled;
+  });
+
+  /* player add-ons */
+  handle('addons:list', () => addons.list());
+  handle('addons:toggle', (name, on) => { store.setSettings({ addons: addons.toggle(name, on) }); });
+  handle('addons:folder', () => { fs.mkdirSync(addons.dir, { recursive: true }); shell.openPath(addons.dir); });
 
   /* provider */
   const pauseDownloads = () => { for (const it of downloads.list()) downloads.pause(it.url); };
@@ -229,6 +271,11 @@ function start() {
   handle('player:addSubtitle', (from) => player.addSubtitle(from));
   handle('player:siblingSubs', (url) => player.siblingSubs(url));
   handle('player:screenshot', () => player.screenshot());
+  handle('player:addAudio', () => player.addAudio());
+  handle('player:syncSubtitle', () => player.syncSubtitle());
+  handle('player:episodeParts', (others) => player.episodeParts(others));
+  handle('player:stats', () => player.stats());
+  handle('player:report', (save) => player.report(Boolean(save)));
   handle('player:preview', (t) => player.preview(t));
   handle('player:window', (a) => player.windowAction(a));
   handle('player:close', () => player.close());
@@ -258,10 +305,15 @@ function start() {
   handle('store:removeHistory', (keys) => store.removeHistory(keys));
   handle('store:clearHistory', () => store.clearHistory());
   handle('store:toggleList', (item) => store.toggleList(item));
+  handle('store:setMarks', (key, marks) => store.setMarks(key, marks));
+  handle('store:saveCollection', (c) => store.saveCollection(c || {}));
+  handle('store:deleteCollection', (id) => store.deleteCollection(id));
+  handle('store:setPrivate', (on) => { store.isPrivate = on; });
   handle('store:setPrefs', (p) => store.setPrefs(p));
   handle('store:setSettings', (s) => {
     delete s.downloadDir; // only through the folder dialog
     delete s.share; // through share:enable
+    delete s.addons; // through addons:toggle
     const next = { ...store.data.settings, ...s };
     if (next.online && !providers.has(next.provider)) throw new Error('Choose a provider first');
     store.setSettings(s);
@@ -271,6 +323,7 @@ function start() {
       pauseDownloads(); // offline means offline, and another provider has other servers
     }
     if (s.onlineArt) library.retryArt();
+    if ('zoom' in s) win.webContents.setZoomFactor(zoom());
   });
 
   createWindow();

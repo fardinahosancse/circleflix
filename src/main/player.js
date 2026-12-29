@@ -1,11 +1,13 @@
 // Player windows. mpv draws into a plain native window; a transparent window on top holds the controls.
 //   main window > video window (mpv) > controls window (renderer/player.html)
 // Both follow the main window. In picture-in-picture they detach into a small always-on-top window.
-const { BaseWindow, BrowserWindow, dialog, app } = require('electron');
+const { BaseWindow, BrowserWindow, dialog, app, clipboard } = require('electron');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { Mpv, grab } = require('./mpv');
 const { SUB_EXT } = require('./names');
+const { syncSubtitle, Parts } = require('./sound');
 const providers = require('./providers');
 
 const PIP = { width: 480, height: 270 };
@@ -15,8 +17,14 @@ const isPath = (p) => path.isAbsolute(p) && !/^[a-z][a-z0-9+.-]+:\/\//i.test(p);
 // The controls page may only do what a player needs; mpv also has commands that run programs or write files.
 const PROPS = new Set(['pause', 'volume', 'mute', 'speed', 'aid', 'sid', 'secondary-sid', 'chapter', 'sub-delay', 'audio-delay', 'sub-scale', 'sub-pos',
   'sub-color', 'sub-border-style', 'panscan', 'video-aspect-override', 'video-rotate', 'deinterlace', 'brightness', 'contrast', 'saturation', 'gamma',
-  'ab-loop-a', 'ab-loop-b', 'loop-file', 'audio-device', 'af', 'hwdec', 'sub-ass-override']);
+  'ab-loop-a', 'ab-loop-b', 'loop-file', 'audio-device', 'af', 'hwdec', 'sub-ass-override', 'sub-speed', 'sub-font', 'sub-outline-size',
+  'sub-shadow-offset', 'sub-margin-y', 'audio-channels']);
 const COMMANDS = new Set(['seek', 'frame-step', 'frame-back-step', 'sub-step', 'stop']);
+const AUDIO = ['mka', 'm4a', 'aac', 'ac3', 'eac3', 'dts', 'flac', 'mp3', 'ogg', 'opus', 'wav'];
+const STATS = ['avsync', 'total-avsync-change', 'frame-drop-count', 'decoder-frame-drop-count', 'mistimed-frame-count', 'vo-delayed-frame-count', 'estimated-vf-fps', 'display-fps',
+  'video-bitrate', 'audio-bitrate', 'demuxer-cache-duration', 'hwdec-current', 'current-vo', 'current-ao', 'current-gpu-context'];
+const FACTS = ['mpv-version', 'ffmpeg-version', 'file-format', 'file-size', 'duration', 'time-pos', 'speed', 'video-codec', 'audio-codec-name', 'container-fps', 'video-params', 'video-out-params',
+  'audio-params', 'audio-out-params', 'track-list', 'af', 'vf', ...STATS];
 
 function explain(url, reason) {
   if (isPath(url)) return fs.existsSync(url) ? 'This file looks damaged or is not a video.' : 'The file is not there any more. It may have been moved, or its drive is not connected.';
@@ -26,8 +34,8 @@ function explain(url, reason) {
 }
 
 class Player {
-  constructor(main, { localPath, settings, subtitles, tempDir }) {
-    Object.assign(this, { main, localPath, settings, subtitles, tempDir });
+  constructor(main, { localPath, settings, subtitles, tempDir, addons, partsFile }) {
+    Object.assign(this, { main, localPath, settings, subtitles, tempDir, addons, parts: new Parts(partsFile) });
     this.mpv = null;
     this.mode = null; // null | 'full' | 'pip'
     for (const ev of ['move', 'resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen']) main.on(ev, () => this.follow());
@@ -118,7 +126,8 @@ class Player {
   ensureMpv() {
     if (this.mpv && !this.mpv.closed) return this.mpv;
     const h = this.video.getNativeWindowHandle();
-    const mpv = new Mpv({ wid: h.length === 8 ? h.readBigUInt64LE() : h.readUInt32LE(), hwdec: this.settings().hwdec });
+    const { hwdec, quality, ahead } = this.settings();
+    const mpv = new Mpv({ wid: h.length === 8 ? h.readBigUInt64LE() : h.readUInt32LE(), hwdec, quality, ahead, ...this.addons.files() });
     this.mpv = mpv;
     let last = 0;
     let timer = null;
@@ -140,6 +149,7 @@ class Player {
   // Plays a file on disk, a finished download, or a network address.
   async load(url, { start = 0, props = {} } = {}) {
     this.wantSubs = props.sid !== 'no';
+    this.stopListening();
     url = String(url || '');
     if (!isPath(url) && !STREAM.test(url)) throw new Error('This address cannot be played. Use a file, or a link starting with http, https, ftp, ftps, rtsp, rtsps, rtmp or udp.');
     this.url = url;
@@ -194,6 +204,72 @@ class Player {
     return { left: s.left, lang: s.lang };
   }
 
+  async addAudio() {
+    const dir = isPath(this.source || '') ? path.dirname(this.source) : undefined;
+    const r = await dialog.showOpenDialog(this.ui, { title: 'Choose an audio file', defaultPath: dir, properties: ['openFile'], filters: [{ name: 'Audio', extensions: AUDIO }] });
+    if (r.canceled || !this.mpv) return false;
+    await this.mpv.send(['audio-add', r.filePaths[0], 'select']);
+    return true;
+  }
+
+  // Long listening jobs stop when another video starts or the player closes.
+  listen(kind, job) {
+    this.jobs ||= {};
+    if (this.jobs[kind]) this.jobs[kind].abort();
+    const stop = this.jobs[kind] = new AbortController();
+    return job(stop.signal);
+  }
+  stopListening() { for (const j of Object.values(this.jobs || {})) j.abort(); this.jobs = {}; }
+
+  // Moves the subtitle that is on to where people speak.
+  async syncSubtitle() {
+    const { mpv, source } = this;
+    if (!mpv || !source) return null;
+    const track = (await mpv.send(['get_property', 'track-list'])).find((t) => t.type === 'sub' && t.selected && t['main-selection'] === 0);
+    if (!track) throw new Error('Switch a subtitle on first.');
+    const file = track['external-filename'];
+    if (!file || !isPath(file) || /\.(sub|sup)$/i.test(file)) throw new Error('Only subtitle files can be adjusted: .srt, .vtt, .ass or .ssa. Subtitles inside a video normally fit already.');
+    if (!isPath(source)) throw new Error('This works for videos on this computer.');
+    const found = await this.listen('sync', (signal) => syncSubtitle(source, file, signal));
+    if (this.mpv !== mpv || this.source !== source) return null;
+    await mpv.send(['set_property', 'sub-speed', found.speed]);
+    await mpv.send(['set_property', 'sub-delay', found.delay]);
+    return found;
+  }
+
+  // Where the opening and the credits are, by comparing with other episodes of the season.
+  async episodeParts(others) {
+    const { source } = this;
+    if (!source || !isPath(source)) return {};
+    const files = [].concat(others || []).slice(0, 6).map((u) => (isPath(String(u)) ? String(u) : this.localPath(String(u)))).filter(Boolean);
+    return this.listen('parts', (signal) => this.parts.of(source, files, signal)).catch(() => ({}));
+  }
+
+  async read(names) {
+    const { mpv } = this;
+    if (!mpv) return {};
+    return Object.fromEntries((await Promise.all(names.map(async (n) => [n, await mpv.send(['get_property', n]).catch(() => null)]))).filter(([, v]) => v != null));
+  }
+  stats() { return this.read(STATS); }
+
+  // Everything needed to look into a playback problem. No folder names, addresses or keys.
+  async report(save) {
+    const f = await this.read(FACTS);
+    const show = (v) => (typeof v === 'object' ? JSON.stringify(v) : String(v));
+    const clean = (f['track-list'] || []).map((t) => ({ type: t.type, codec: t.codec, lang: t.lang, selected: t.selected, external: t.external, w: t['demux-w'], h: t['demux-h'], channels: t['demux-channel-count'] }));
+    const gpu = await app.getGPUInfo('basic').then((g) => (g.gpuDevice || []).map((d) => `${d.vendorId.toString(16)}:${d.deviceId.toString(16)}${d.active ? ' (active)' : ''}`).join(', '), () => '');
+    const { hwdec, quality, ahead, addons } = this.settings();
+    const text = [`LocalFlix ${app.getVersion()} playback report`, new Date().toISOString(), '',
+      `System: ${os.version()} ${os.release()} ${os.arch()}`, `Processor: ${(os.cpus()[0] || {}).model} x${os.cpus().length}`, `Memory: ${Math.round(os.totalmem() / 2 ** 30)} GB`, `Graphics: ${gpu}`,
+      `Settings: hwdec=${hwdec} quality=${quality} ahead=${ahead}MB addons=${addons.length}`,
+      `Source: ${isPath(this.source || '') ? 'file' : 'network'} ${path.extname(String(this.source || '').split('?')[0])}`, '',
+      ...Object.entries(f).map(([k, v]) => `${k}: ${show(k === 'track-list' ? clean : v)}`)].join('\r\n');
+    if (!save) { clipboard.writeText(text); return true; }
+    const r = await dialog.showSaveDialog(this.ui, { defaultPath: path.join(app.getPath('documents'), 'LocalFlix playback report.txt'), filters: [{ name: 'Text', extensions: ['txt'] }] });
+    if (!r.canceled) await fs.promises.writeFile(r.filePath, text);
+    return !r.canceled;
+  }
+
   async screenshot() {
     if (!this.mpv) return '';
     const dir = path.join(app.getPath('pictures'), 'LocalFlix');
@@ -232,6 +308,7 @@ class Player {
   close() {
     if (!this.mode) return;
     this.mode = null;
+    this.stopListening();
     if (this.mpv) { const m = this.mpv; this.mpv = null; m.quit(); }
     this.tell('end', {}); // the page saves progress, then reports back through player:finished
     this.ui.hide();
@@ -245,6 +322,7 @@ class Player {
 
   dispose() {
     this.disposing = true;
+    this.stopListening();
     this.mode = null;
     if (this.mpv) this.mpv.quit();
     for (const w of [this.ui, this.video]) if (w && !w.isDestroyed()) w.destroy();

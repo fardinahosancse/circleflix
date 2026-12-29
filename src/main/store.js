@@ -7,14 +7,15 @@ const FILE = 'localflix-data.json';
 const blankStats = () => ({ seconds: 0, plays: 0, byHour: Array(24).fill(0), byCat: {}, byTitle: {}, byType: { movie: 0, series: 0 }, byDay: {} });
 const PREFS = {
   volume: 1, audioLang: null, subLang: null, theme: 'dark', autoNext: true, step: 10,
-  subScale: 1, subPos: 96, subColor: '#FFFFFF', subBox: false, subSearchLang: 'en', titles: {}, // titles: choices for one title, see pickFor in renderer/player.js
+  subScale: 1, subPos: 96, subColor: '#FFFFFF', subBox: false, subSearchLang: 'en', subFont: '', subOutline: 1.65, subShadow: 0,
+  eq: [], night: false, voice: false, channels: 'auto-safe', autoSkip: false, resume: 'always', click: 'pause', wheel: 'volume', keys: {}, keepDays: 0, titles: {}, // titles: choices for one title, see pickFor in renderer/player.js
 };
 // `provider` is the one last chosen; it is only used while `online` is on.
-const SETTINGS = { provider: null, online: false, downloadDir: '', onlineArt: true, hwdec: true, autoSubs: true, share: false };
+const SETTINGS = { provider: null, online: false, downloadDir: '', onlineArt: true, hwdec: true, autoSubs: true, share: false, quality: 'normal', ahead: 512, addons: [], zoom: 1, maximized: false };
 
 const newProfile = (id, p = {}) => ({
   id, name: p.name || '', picture: p.picture || '', createdAt: p.createdAt || Date.now(),
-  history: p.history || {}, list: p.list || {},
+  history: p.history || {}, list: p.list || {}, marks: p.marks || {}, collections: p.collections || {},
   stats: { ...blankStats(), ...(p.stats || {}) }, prefs: { ...PREFS, ...(p.prefs || {}) },
 });
 
@@ -43,6 +44,7 @@ class Store {
       this.data.share = { id: '', devices: {}, ...(d.share || {}) }; // paired phones, see share.js
       this.data.settings = { ...SETTINGS, ...(d.settings || {}) };
       this.data.active = this.data.profiles[d.active] ? d.active : Object.keys(this.data.profiles)[0] || null;
+      for (const p of Object.values(this.data.profiles)) this.forget(p);
       if (src !== this.file) this.flush();
     } catch (e) {
       console.error('[store]', e.message);
@@ -68,7 +70,7 @@ class Store {
   // The same store for a paired phone, which has its own choice of profile.
   forDevice(device) {
     const profiles = this.data.profiles;
-    return Object.create(this, { active: { get: () => (Object.hasOwn(profiles, device.profile || '') ? device.profile : null), set: (id) => { device.profile = id; } }, save: { value: () => this.save() } });
+    return Object.create(this, { privateSession: { value: false }, active: { get: () => (Object.hasOwn(profiles, device.profile || '') ? device.profile : null), set: (id) => { device.profile = id; } }, save: { value: () => this.save() } });
   }
 
   get me() { return this.data.profiles[this.active] || (this.guest ||= newProfile('guest')); }
@@ -76,7 +78,7 @@ class Store {
   snapshot() {
     const me = this.me;
     return {
-      history: me.history, list: me.list, stats: me.stats, prefs: me.prefs,
+      history: me.history, list: me.list, stats: me.stats, prefs: me.prefs, marks: me.marks, collections: me.collections, private: this.isPrivate,
       profile: this.active ? { id: me.id, name: me.name, picture: me.picture, createdAt: me.createdAt } : null,
       profiles: Object.values(this.data.profiles).map(({ id, name, picture }) => ({ id, name, picture })),
       settings: this.data.settings,
@@ -116,8 +118,19 @@ class Store {
   }
 
   /* ---------- history / list ---------- */
+  // A private session writes down nothing about what is watched. It ends when it is switched off or LocalFlix closes.
+  get isPrivate() { return Boolean(this.privateSession); }
+  set isPrivate(on) { this.privateSession = Boolean(on); }
+
+  // Drops history older than the profile wants to keep.
+  forget(profile) {
+    const days = Number(profile.prefs.keepDays) || 0;
+    if (!days) return;
+    for (const [k, h] of Object.entries(profile.history)) if (h.updatedAt < Date.now() - days * 864e5) delete profile.history[k];
+  }
+
   upsertHistory(entry) {
-    if (!entry || !entry.key) return;
+    if (!entry || !entry.key || this.isPrivate) return;
     this.me.history[entry.key] = { ...this.me.history[entry.key], ...entry, updatedAt: Date.now() };
     this.save();
   }
@@ -138,11 +151,37 @@ class Store {
     return Boolean(list[id]);
   }
 
+  /* ---------- bookmarks: moments in a video ---------- */
+  setMarks(key, marks) {
+    key = String(key || '');
+    if (!key || key.length > 2000 || key in Object.prototype) throw new Error('Not a valid entry');
+    const list = [].concat(marks || []).filter((m) => m && Number.isFinite(m.t) && m.t >= 0).slice(0, 200)
+      .map((m) => ({ t: m.t, name: String(m.name || '').slice(0, 80) })).sort((a, b) => a.t - b.t);
+    if (list.length) this.me.marks[key] = list; else delete this.me.marks[key];
+    this.save();
+  }
+
+  /* ---------- collections: titles in an order the viewer chose ---------- */
+  // Without an id a new one is made. Returns the id.
+  saveCollection({ id, name, items } = {}) {
+    const all = this.me.collections;
+    if (id && !Object.hasOwn(all, id)) throw new Error('This collection does not exist any more');
+    if (!id) all[id = crypto.randomUUID()] = { name: '', items: [], createdAt: Date.now() };
+    if (name !== undefined || !all[id].name) all[id].name = String(name || '').trim().slice(0, 60) || 'Collection';
+    if (Array.isArray(items)) {
+      all[id].items = items.filter((x) => x && x.id).slice(0, 2000)
+        .map((x) => Object.fromEntries(['id', 'name', 'title', 'image', 'imageSm', 'quality', 'year', 'type'].filter((k) => ['string', 'number'].includes(typeof x[k])).map((k) => [k, x[k]])));
+    }
+    this.save();
+    return id;
+  }
+  deleteCollection(id) { delete this.me.collections[id]; this.save(); }
+
   /* ---------- watch statistics ---------- */
   // `play` counts one viewing of a title; `seconds` adds watch time.
   addWatch({ seconds = 0, play = false, cats, name, imageSm, postId, type }) {
     seconds = Number(seconds) || 0;
-    if (seconds < 0 || seconds > 3600 || (!seconds && !play)) return;
+    if (seconds < 0 || seconds > 3600 || (!seconds && !play) || this.isPrivate) return;
     const st = this.me.stats;
     const now = new Date();
     const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -163,7 +202,8 @@ class Store {
   }
 
   setPrefs(p) {
-    for (const k of Object.keys(PREFS)) if (Object.hasOwn(p, k)) this.me.prefs[k] = p[k];
+    for (const k of Object.keys(PREFS)) if (Object.hasOwn(p, k) && !(k === 'titles' && this.isPrivate)) this.me.prefs[k] = p[k];
+    if ('keepDays' in p) this.forget(this.me);
     this.save();
   }
   setSettings(p) {

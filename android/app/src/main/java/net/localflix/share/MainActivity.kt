@@ -2,6 +2,7 @@ package net.localflix.share
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.pm.ApplicationInfo
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.media.AudioAttributes
@@ -10,6 +11,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -44,11 +46,15 @@ class MainActivity : Activity() {
     private var searching = false
     private var alive = true
     private var light = false
+    private var tv = false // set up for a remote control instead of touch
     private lateinit var focus: AudioFocusRequest
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         computer = Computer(this)
+        // A debug build can be started as on a TV: am start … --ez tv true
+        tv = packageManager.hasSystemFeature("android.software.leanback") || (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 && intent.getBooleanExtra("tv", false))
+        if (tv) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         volumeControlStream = AudioManager.STREAM_MUSIC
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
@@ -134,11 +140,13 @@ class MainActivity : Activity() {
     /* ---------- web pages ---------- */
     @SuppressLint("SetJavaScriptEnabled")
     private fun webView() = WebView(this).apply {
-        setBackgroundColor(Color.parseColor("#050910"))
+        setBackgroundColor(Color.parseColor("#0b0c0e"))
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowContentAccess = false
         settings.textZoom = 100
+        settings.useWideViewPort = tv // the pages choose their own width there
+        settings.loadWithOverviewMode = tv
         isVerticalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
         addJavascriptInterface(Bridge(), "LocalCast")
@@ -156,6 +164,7 @@ class MainActivity : Activity() {
     /** What the pages may ask of the phone. Called on a WebView thread. */
     private inner class Bridge {
         @JavascriptInterface fun savedName() = computer.name
+        @JavascriptInterface fun tv() = tv
         @JavascriptInterface fun search() = runOnUiThread { this@MainActivity.search() }
         @JavascriptInterface fun pair(address: String, code: String) {
             thread {
@@ -185,7 +194,7 @@ class MainActivity : Activity() {
         session = data
         playing = true
         if (mpv == null) mpv = Mpv(applicationContext, computer.origin, computer.token, ::tell)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        if (!tv) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         getSystemService(AudioManager::class.java).requestAudioFocus(focus)
         picture.visibility = View.VISIBLE
@@ -197,6 +206,7 @@ class MainActivity : Activity() {
         }
         c.visibility = View.VISIBLE
         pages.visibility = View.INVISIBLE
+        c.requestFocus() // the keys of a remote control go there
         bars()
         startSession()
     }
@@ -214,9 +224,10 @@ class MainActivity : Activity() {
         playing = false
         session = null
         pages.visibility = View.VISIBLE
+        pages.requestFocus()
         controls?.visibility = View.GONE
         picture.visibility = View.GONE
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (!tv) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
         bars()
@@ -231,11 +242,26 @@ class MainActivity : Activity() {
             light -> View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             else -> 0
         }
-        root.setBackgroundColor(if (light && !playing) Color.WHITE else Color.parseColor("#050910"))
+        root.setBackgroundColor(if (light && !playing) Color.WHITE else Color.parseColor("#0b0c0e"))
         root.requestApplyInsets()
     }
 
     /* ---------- phone ---------- */
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (!playing) return super.dispatchKeyEvent(e)
+        val action = when (e.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> "toggle"
+            KeyEvent.KEYCODE_MEDIA_REWIND -> "back"
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "fwd"
+            KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "prev"
+            KeyEvent.KEYCODE_MEDIA_STOP -> "close"
+            KeyEvent.KEYCODE_CAPTIONS -> "subs"
+            else -> null
+        } ?: return super.dispatchKeyEvent(e)
+        if (e.action == KeyEvent.ACTION_DOWN) tell("key", action)
+        return true
+    }
     private fun back() {
         val view = if (playing) controls else pages
         view?.evaluateJavascript("window.lfBack ? lfBack() : false") { if (it != "true") { if (playing) closePlayer() else moveTaskToBack(true) } }

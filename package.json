@@ -1,6 +1,6 @@
 {
   "name": "localflix",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Offline movie and series library with a professional mpv-based player",
   "main": "src/main/main.js",
   "scripts": {

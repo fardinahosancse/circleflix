@@ -33,3 +33,29 @@ test('TMDB is asked about local videos that are available, and nothing else', as
   await assert.rejects(lib.fix(heat.id, { title: 'Heat', year: '1995' }), /not available/);
   assert.deepEqual(asked, ['Alien']);
 });
+
+test('duplicates, left-out folders and details written by the user', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'localflix-'));
+  const root = path.join(dir, 'films');
+  const put = (n) => { const f = path.join(root, n); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, n); };
+  ['Heat (1995).mkv', 'old/Heat (1995) 480p.mkv', 'Dark/Dark S01E01.mkv', 'Dark/Dark S01E02.mkv', 'Dune (1984) CD1.avi', 'Dune (1984) CD2.avi', 'private/Secret (2001).mkv'].forEach(put);
+  const lib = new Library(path.join(dir, 'data'), { onlineArt: () => false, tmdb: () => null, notify() {} });
+  lib.frame = async () => {};
+  t.after(() => { lib.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  await lib.add([root]);
+  assert.deepEqual(lib.duplicates().map((d) => [d.name, d.files.length]), [['Heat', 2]]);
+
+  assert.throws(() => lib.setSkipped(dir, true), /inside/);
+  assert.throws(() => lib.setSkipped(root, true), /library folder/);
+  await lib.setSkipped(path.join(root, 'private'), true);
+  assert.ok(!lib.list().some((p) => p.name === 'Secret'));
+  await lib.setSkipped(path.join(root, 'private'), false);
+  const secret = lib.list().find((p) => p.name === 'Secret');
+  assert.ok(secret);
+
+  lib.edit(secret.id, { name: 'My film', year: '2002', genres: ['Home', ''], description: 'Mine' });
+  const mine = lib.list().find((p) => p.id === secret.id);
+  assert.deepEqual([mine.name, mine.year, mine.genres, mine.metaData, mine.edited], ['My film', '2002', ['Home'], 'Mine', true]);
+  lib.edit(secret.id, null);
+  assert.equal(lib.list().find((p) => p.id === secret.id).name, 'Secret');
+});

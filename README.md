@@ -31,20 +31,23 @@ None of them is signed with a store certificate, so the first start asks once mo
 - Add folders or files. Movies, series and episodes are recognised from their names
 - Posters, descriptions and logos are looked up online and kept for offline use. Only title and year are sent, and it can be switched off
 - Continue watching, My list, history, recommendations, *Surprise me* and search
-- Several profiles, each with its own history, list, statistics and dark or light theme
+- Collections, own details and posters, duplicates, a check for damaged files
+- Several profiles, each with its own history, list, statistics and dark or light theme. A private session leaves no history
 
 ![Title page](docs/screenshots/title.jpg)
 
 ### The player
 - All common formats, decoded on the graphics card where possible
 - Audio tracks, two subtitles at once, subtitle size, colour and timing, chapters, speed, A-B repeat, picture and sound settings
-- Subtitle search with your own OpenSubtitles or SubDL key
+- Subtitle search with your own OpenSubtitles or SubDL key. *Match to the voices* corrects a subtitle that is off
+- Skips intros and credits, found by comparing the sound of two episodes
+- Equalizer, clearer voices, bookmarks, own keyboard shortcuts, mpv scripts and shaders
 - Opens addresses too: http, ftp, rtsp and more. Picture-in-picture
 
 ![Player](docs/screenshots/player.jpg)
 
-### On your phone: LocalCast Share
-- The same LocalFlix on Android. Files, provider and internet stay on the computer, the phone only streams
+### On your phone and TV: LocalCast Share
+- The same LocalFlix on Android and Android TV. Files, provider and internet stay on the computer, the phone or TV only streams
 - The computer sends the original file and mpv on the phone plays it: no loss of quality, hardly any load on the computer
 - Progress is shared with the computer. [How it works](docs/LOCALCAST.md)
 
@@ -53,6 +56,10 @@ None of them is signed with a store certificate, so the first start asks once mo
 | <img src="docs/screenshots/phone-home.jpg" width="320" alt="Home on the phone"> | <img src="docs/screenshots/phone-title.jpg" width="320" alt="Title page on the phone"> |
 
 ![Player on the phone](docs/screenshots/phone-player.jpg)
+
+On a TV everything works with the arrow keys, OK and Back of the remote control:
+
+![LocalFlix on a TV](docs/screenshots/tv.jpg)
 
 ### Online mode (optional)
 - Connects one movie server of your local network, described by a [provider file](docs/PROVIDERS.md). CircleFTP is included
@@ -63,10 +70,10 @@ None of them is signed with a store certificate, so the first start asks once mo
 > **Unofficial project.** LocalFlix is not affiliated with Circle Network or any other provider. It hosts no
 > content; it plays your files and what your connection can already reach.
 
-## Watch on your phone
+## Watch on your phone or TV
 
 1. On the computer: **Settings → Integrations → LocalCast Share**, switch it on.
-2. Install the APK and open it on a phone in the same Wi-Fi.
+2. Install the APK and open it on a phone or Android TV in the same home network.
 3. Choose your computer and enter the 6-digit code.
 
 LocalFlix has to stay open. If Windows asks, allow it on *private* networks.
@@ -112,6 +119,10 @@ docs/           Provider files, LocalCast Share, screenshots
 Pushing a tag `vX.Y.Z` runs [the workflow](.github/workflows/release.yml), which builds the Windows files and
 publishes the release. The APK is built and added from the developer's computer, because
 [Android updates need the same signing key](docs/LOCALCAST.md#the-app-android) every time.
+
+## Roadmap
+
+What is built, and what is left out on purpose: [docs/ROADMAP.md](docs/ROADMAP.md). Everything from A to Z, with what is pending: [docs/localflix/LOG.md](docs/localflix/LOG.md).
 
 ## Changelog
 

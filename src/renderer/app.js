@@ -1,11 +1,12 @@
 // The main window: navigation, the local library, title pages. The provider's pages are in provider.js.
 import { icon } from './icons.js';
-import { esc, art, toast, histKey, epTag, modal, fmtSize, fmtDur } from './util.js';
+import { esc, art, toast, histKey, epTag, modal, fmtSize, fmtDur, fmtTime } from './util.js';
 import { onlineHomeView, onlineShelfView, browseView } from './provider.js';
 import { ftpRootsView, ftpFolderView, loadFtpPost } from './ftp.js';
 import { initDownloads, downloadsView, dlBtn, downloadMany, activeDownloads } from './extras.js';
 import { applyTheme, initials, profileView, profileDialog, whoIsWatching } from './profile.js';
 import { settingsView, bindShare } from './settings.js';
+import { collectionTiles, collectionView, newCollection, importPlaylist, addToCollection } from './collections.js';
 
 /* ---------------- state & helpers ---------------- */
 export const S = { store: null, info: null, prov: null, lib: [], libById: new Map(), libStatus: null, home: null, cats: null, ftpRoots: null, posts: new Map(), downloads: {} };
@@ -74,6 +75,7 @@ function online(id) {
 }
 // Titles of another provider or one that is switched off, or files that left the library, cannot be opened.
 const reachable = (id) => (isLocal(id) ? S.libById.has(id) : (isUrl(id) && !window.lf.phone) || online(id) || downloaded(id));
+export const canOpen = reachable;
 export const history = () => Object.values(S.store.history).filter((h) => reachable(h.postId)).sort((a, b) => b.updatedAt - a.updatedAt);
 export const lastFor = (postId) => Object.values(S.store.history).filter((h) => String(h.postId) === String(postId)).sort((a, b) => b.updatedAt - a.updatedAt)[0];
 export const pct = (h) => (h && h.duration ? Math.min(100, (h.position / h.duration) * 100) : 0);
@@ -87,13 +89,28 @@ export function continueWatching() {
 export async function refreshStore() { S.store = await window.lf.store.get(); }
 
 /* ---------------- playing ---------------- */
-export async function openPlayer(post, item, startAt = 0) {
+// What the player needs to know about a title.
+function sessionOf(post, item) {
   const items = playlist(post);
-  const index = Math.max(0, items.findIndex((x) => x.url === item.url));
-  if (items[index].missing) { toast('This file is not available right now. Connect its drive and try again.', 'err'); return; }
   const { id, type, name, title, year, quality, image, imageSm, backdrop, genres, categories, ftp, imdb } = post;
+  return { post: { id, type, name: name || title, year, quality, image, imageSm, backdrop, genres, categories, ftp, imdb, imageFull: img(image || imageSm) }, items, index: Math.max(0, items.findIndex((x) => x.url === item.url)) };
+}
+// Resolves the position to start from, or null when the viewer changed their mind.
+function askResume(name, at) {
+  return new Promise((resolve) => {
+    let answer = null;
+    const m = modal(`<h2>Continue watching?</h2><p>You stopped ${esc(name)} at ${fmtTime(at)}.</p><div class="modal-acts"><button type="button" class="btn btn-glass" id="arNew">Start over</button><button class="btn btn-primary" id="arGo">Continue</button></div>`, { onClose: () => resolve(answer) });
+    m.$('#arNew').onclick = () => { answer = 0; m.close(); };
+    m.$('form').onsubmit = () => { answer = at; m.close(); };
+    m.$('#arGo').focus();
+  });
+}
+export async function openPlayer(post, item, startAt = 0, queue = []) {
+  const session = sessionOf(post, item);
+  if (session.items[session.index].missing) { toast('This file is not available right now. Connect its drive and try again.', 'err'); return; }
+  if (startAt > 30 && S.store.prefs.resume === 'ask') { startAt = await askResume(titleOf(post), startAt); if (startAt === null) return; }
   try {
-    await window.lf.player.open({ post: { id, type, name: name || title, year, quality, image, imageSm, backdrop, genres, categories, ftp, imdb, imageFull: img(image || imageSm) }, items, index, startAt });
+    await window.lf.player.open({ ...session, startAt, queue });
   } catch (e) { toast(e.message, 'err'); }
 }
 // Play a title from its most relevant point: resume the last unfinished item, else the next one.
@@ -112,6 +129,13 @@ export async function playPost(postOrId) {
     if (!item) { toast('No playable file for this title', 'err'); return; }
     await openPlayer(post, item, start);
   } catch (e) { toast(e.message, 'err'); }
+}
+// Plays titles one after another. Those that cannot be opened now are left out.
+export async function playQueue(entries) {
+  const posts = (await Promise.all(entries.filter((x) => reachable(x.id)).map((x) => getPost(x.id).then((p) => (isUrl(x.id) ? { ...p, name: x.name } : p), () => null)))).filter((p) => p && !p.missing && playlist(p).length);
+  if (!posts.length) { toast('None of these titles is available right now', 'err'); return; }
+  const [first, ...rest] = posts.map((p) => ({ p, up: nextUp(p) }));
+  await openPlayer(first.p, first.up.item, first.up.start, rest.map(({ p, up }) => sessionOf(p, up.item)));
 }
 const playAddress = (address) => {
   for (const p of S.lib) { const x = p.items.find((i) => i.url.toLowerCase() === address.toLowerCase()); if (x) { const h = S.store.history[histKey(p.id, x)]; return openPlayer(p, x, h && !h.completed ? h.position : 0); } }
@@ -267,6 +291,7 @@ function homeView() {
 /* ---------------- offline / online ---------------- */
 function paintMode() {
   $('#mode').innerHTML = [[false, 'Offline'], [true, 'Online']].map(([on, label]) => `<button data-online="${on}" class="${Boolean(S.prov) === on ? 'on' : ''}" aria-pressed="${Boolean(S.prov) === on}">${label}</button>`).join('');
+  $('#private').hidden = !S.store.private;
   $('#mode').title = S.prov ? `Online with ${S.prov.name}` : 'Offline: only videos on this computer';
 }
 async function setMode(on, id = S.store.settings.provider) {
@@ -333,7 +358,7 @@ async function searchView(q) {
 function historyView() {
   const all = history();
   view().innerHTML = `<div class="page"><div class="page-title"><h1>History</h1><span class="count">${plural(all.length, 'video')}</span>
-      ${all.length ? `<div class="actions"><button class="btn btn-glass btn-sm" id="clearHist">${icon('trash', 16)} Clear all</button></div>` : ''}</div>
+      <div class="actions">${window.lf.phone ? '' : `<button class="btn btn-glass btn-sm" data-act="private">${icon('eyeOff', 16)} ${S.store.private ? 'End private session' : 'Private session'}</button>`}${all.length ? `<button class="btn btn-glass btn-sm" id="clearHist">${icon('trash', 16)} Clear all</button>` : ''}</div></div>
     ${all.length ? `<div class="grid hist">${all.map(contCard).join('')}</div>` : emptyState('clock', 'No history yet', 'Everything you watch shows up here with your progress.')}</div>`;
   const btn = $('#clearHist');
   if (btn) btn.onclick = async () => {
@@ -344,8 +369,10 @@ function historyView() {
 
 function listView() {
   const items = Object.values(S.store.list).filter((x) => !isLocal(x.id) || S.libById.has(x.id)).filter((x) => reachable(x.id)).sort((a, b) => b.addedAt - a.addedAt).map((x) => S.libById.get(x.id) || x);
-  view().innerHTML = `<div class="page"><div class="page-title"><h1>My list</h1><span class="count">${plural(items.length, 'title')}</span></div>
-    ${items.length ? `<div class="grid">${items.map((p) => posterCard(p)).join('')}</div>` : emptyState('bookmark', 'Your list is empty', 'Use “My list” on any title to save it for later.')}</div>`;
+  view().innerHTML = `<div class="page"><div class="page-title"><h1>My list</h1><span class="count">${plural(items.length, 'title')}</span>
+      ${window.lf.phone ? '' : `<div class="actions"><button class="btn btn-glass btn-sm" data-act="newCollection">${icon('plus', 16)} New collection</button><button class="btn btn-glass btn-sm" data-act="importPlaylist">${icon('filePlus', 16)} Import playlist</button></div>`}</div>
+    ${collectionTiles()}${items.length && collectionTiles() ? '<h2 class="sec">Saved titles</h2>' : ''}
+    ${items.length ? `<div class="grid">${items.map((p) => posterCard(p)).join('')}</div>` : collectionTiles() ? '' : emptyState('bookmark', 'Your list is empty', 'Use “My list” on any title to save it for later.')}</div>`;
 }
 
 /* ---------------- title page ---------------- */
@@ -419,9 +446,12 @@ async function detailView(id, keepSeason) {
     await refreshStore(); again();
   };
   const MENU = [[seen(post) ? 'eyeOff' : 'check', seen(post) ? 'Mark as not watched' : 'Mark as watched', () => mark(!seen(post))],
-    ...(post.local ? [['pencil', 'Wrong title or poster?', () => fixDialog(post)],
+    ...(window.lf.phone ? [] : [['layers', 'Add to a collection', () => addToCollection(post)]]),
+    ...(post.local ? [['refresh', 'Wrong title or poster?', () => fixDialog(post)],
+      ['pencil', 'Edit details', () => editDialog(post)],
       ['image', 'Choose a poster', async () => { if (await window.lf.lib.setPoster(post.id)) { await loadLibrary(); again(); } }],
       ['folderOpen', 'Show in folder', () => window.lf.lib.reveal(list[0].url)],
+      ['activity', list.length > 1 ? 'Check files for damage' : 'Check file for damage', () => checkDialog(list)],
       ['eyeOff', 'Hide from library', async () => { await window.lf.lib.hide(post.id); await loadLibrary(); toast('Hidden. Bring it back in Settings.'); location.hash = '#/home'; }]] : [])];
   $('#menu').innerHTML = MENU.map(([ic, l], i) => `<button data-m="${i}" role="menuitem">${icon(ic, 17)} ${l}</button>`).join('');
   $('#moreBtn').onclick = (e) => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; };
@@ -439,6 +469,45 @@ function fixDialog(post) {
       await loadLibrary(); m.close(); toast(found ? 'Title updated' : 'Name saved, but no artwork was found for it', found ? '' : 'err'); route(true);
     } catch (e) { m.$('#fxE').textContent = e.message; m.$('#fxOk').disabled = false; }
   };
+}
+
+function editDialog(post) {
+  const m = modal(`<h2>Edit details</h2><p>What you write here stays, whatever the catalogs say.</p>
+    <div class="two"><label class="field"><span>Title</span><input id="edT" value="${esc(titleOf(post))}" autocomplete="off"></label><label class="field"><span>Year</span><input id="edY" value="${esc(post.year || '')}" inputmode="numeric" maxlength="4"></label></div>
+    <label class="field"><span>Genres, separated by commas</span><input id="edG" value="${esc((post.genres || []).join(', '))}" autocomplete="off"></label>
+    <label class="field"><span>Description</span><textarea id="edD" rows="5">${esc(post.metaData || '')}</textarea></label>
+    <p class="err" id="edE"></p><div class="modal-acts">${post.edited ? '<button type="button" class="btn btn-glass" id="edR">Undo my changes</button>' : '<button type="button" class="btn btn-glass" data-close>Cancel</button>'}<button class="btn btn-primary">Save</button></div>`);
+  const save = async (own) => { try { await window.lf.lib.edit(post.id, own); await loadLibrary(); m.close(); route(true); } catch (e) { m.$('#edE').textContent = e.message; } };
+  if (m.$('#edR')) m.$('#edR').onclick = () => save(null);
+  m.$('form').onsubmit = () => save({ name: m.$('#edT').value, year: m.$('#edY').value, genres: m.$('#edG').value.split(','), description: m.$('#edD').value });
+}
+
+// Reads every file from start to end and lists what the decoder complained about.
+function checkDialog(list) {
+  let open = true;
+  const m = modal(`<h2>Checking for damage</h2><p>Each file is read from start to end. This can take several minutes.</p><div class="check" id="ckL"></div><div class="modal-acts"><button type="button" class="btn btn-glass" data-close>Close</button></div>`, { onClose: () => { open = false; window.lf.lib.check(null); } });
+  const rows = list.map((x) => ({ x, state: 'wait' }));
+  const paint = () => { if (open) m.$('#ckL').innerHTML = rows.map(({ x, state, text }) => `<div class="path-row">${state === 'run' ? '<div class="spinner"></div>' : icon({ wait: 'clock', ok: 'circleCheck', bad: 'alert' }[state], 18)}<span>${esc(x.url.split(/[\\/]/).pop())}${text ? `<br><em title="${esc(text)}">${esc(text)}</em>` : ''}</span></div>`).join(''); };
+  (async () => {
+    for (const r of rows) {
+      if (!open) return;
+      r.state = 'run'; paint();
+      try {
+        const found = r.x.missing ? ['The drive is not connected.'] : await window.lf.lib.check(r.x.url);
+        r.state = found.length ? 'bad' : 'ok';
+        r.text = found.length ? `${plural(found.length, 'problem')}. First: ${found[0]}` : '';
+      } catch (e) { r.state = 'bad'; r.text = e.message; }
+      paint();
+    }
+    if (open) m.$('h2').textContent = rows.some((r) => r.state === 'bad') ? 'Problems found' : 'No damage found';
+  })();
+}
+
+async function duplicatesView() {
+  const sets = await window.lf.lib.duplicates();
+  view().innerHTML = `<div class="page"><div class="page-title"><h1>Duplicates</h1><span class="count">${plural(sets.length, 'title')}</span></div>
+    ${sets.length ? `<p class="lead">The same film or episode more than once, best quality first. LocalFlix never deletes files; open the folder to do that yourself.</p>${sets.map((d) => `<section class="panel dup"><h3><a href="${titleHref(d.id)}">${esc(d.name)}</a></h3>${d.files.map((f) => `<div class="path-row">${icon('fileVideo', 18)}<span title="${esc(f.path)}">${esc(f.path)}</span><em>${[f.height ? `${f.width}×${f.height}` : '', fmtSize(f.size)].filter(Boolean).join(' · ')}</em><button class="ibtn" data-reveal="${esc(f.path)}" title="Show in folder" aria-label="Show in folder">${icon('folderOpen', 16)}</button></div>`).join('')}</section>`).join('')}` : emptyState('circleCheck', 'No duplicates', 'Every film and episode is in your library once.')}</div>`;
+  view().querySelector('.page').onclick = (e) => { const b = e.target.closest('[data-reveal]'); if (b) window.lf.lib.reveal(b.dataset.reveal); };
 }
 
 function openUrlDialog() {
@@ -495,6 +564,8 @@ export async function route(keep = false) {
     else if (name === 'search') await searchView(a || '');
     else if (name === 'history') historyView();
     else if (name === 'list') listView();
+    else if (name === 'collection') collectionView(a);
+    else if (name === 'duplicates' && !window.lf.phone) await duplicatesView();
     else if (name === 'title') await detailView(a, keep === true);
     else if (name === 'online') await onlineShelfView(view(), a);
     else if (name === 'browse') await browseView(view(), a, b);
@@ -558,6 +629,8 @@ export const ACTS = {
   addFolder: () => addToLibrary(window.lf.lib.addFolder), addFiles: () => addToLibrary(window.lf.lib.addFiles), openUrl: openUrlDialog,
   reshuffle: () => { pickRandom(); route(true); },
   surprise: () => { const pool = S.lib.filter((p) => !p.missing && !seen(p) && location.hash !== titleHref(p.id)); const p = shuffle(pool.length ? pool : S.lib)[0]; if (p) location.hash = titleHref(p.id); },
+  newCollection, importPlaylist: () => importPlaylist().catch((e) => toast(e.message, 'err')),
+  private: async () => { const on = !S.store.private; await window.lf.store.setPrivate(on); await refreshStore(); route(true); toast(on ? 'Private session. History and statistics are paused until you end it or close LocalFlix.' : 'Private session ended'); },
   retry: () => { S.home = null; S.cats = null; S.ftpRoots = null; route(); },
 };
 
@@ -632,6 +705,7 @@ function bindGlobal() {
 }
 
 (async function boot() {
+  $('#private').innerHTML = `${icon('eyeOff', 15)} Private`;
   $('#searchIcon').innerHTML = icon('search', 18);
   $('#openBtn').innerHTML = `${icon('link', 16)} Open`;
   $('#openBtn').title = 'Open a file or address (Ctrl+O)';

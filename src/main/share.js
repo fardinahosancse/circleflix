@@ -187,7 +187,7 @@ class Share {
       'ui:theme': (theme) => store.setPrefs({ theme: theme === 'light' ? 'light' : 'dark' }),
       'store:get': () => {
         const s = store.snapshot();
-        const { online, autoSubs, hwdec, provider } = s.settings;
+        const { online, autoSubs, hwdec, provider } = s.settings; // the rest concerns only the computer
         return { ...s, settings: { online, autoSubs, hwdec, provider }, history: Object.fromEntries(Object.entries(s.history).map(([k, h]) => [k, { ...h, url: this.remoteUrl(h.url) }])) };
       },
       'store:saveProfile': (p) => store.saveProfile(p || {}),
@@ -197,6 +197,7 @@ class Share {
       'store:removeHistory': (keys) => store.removeHistory([].concat(keys).map(key)),
       'store:clearHistory': () => store.clearHistory(),
       'store:toggleList': (item) => store.toggleList(entry(item, 'id')),
+      'store:setMarks': (k, marks) => store.setMarks(key(k), marks),
       'store:setPrefs': (p) => store.setPrefs(p || {}),
     };
   }
@@ -241,7 +242,7 @@ class Share {
     if (req.method === 'POST' && url.pathname === '/pair') return this.json(res, JSON.stringify(this.pair(await this.body(req))));
     const device = this.device(req);
     if (!device) {
-      if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': TYPES['.html'] }); return res.end('<!doctype html><meta name="viewport" content="width=device-width"><title>LocalCast Share</title><body style="font:18px/1.5 system-ui;margin:15vh 8vw;background:#050910;color:#f3f6fa"><h1>LocalCast Share</h1><p>LocalFlix is running on this computer. Open the LocalCast Share app on your phone to connect.</p>'); }
+      if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': TYPES['.html'] }); return res.end('<!doctype html><meta name="viewport" content="width=device-width"><title>LocalCast Share</title><body style="font:18px/1.5 system-ui;margin:15vh 8vw;background:#0b0c0e;color:#f4f3f1"><h1>LocalCast Share</h1><p>LocalFlix is running on this computer. Open the LocalCast Share app on your phone to connect.</p>'); }
       throw new Refused(401, 'This phone is not connected to LocalFlix any more.');
     }
     if (!this.open.has(device.id)) this.open.set(device.id, new Set());
