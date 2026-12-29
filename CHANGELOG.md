@@ -2,7 +2,7 @@
 
 All notable changes to LocalFlix (CircleFlix in version 1) are listed here.
 
-## 2.1.0
+## 2.1.0 — 2026-12-29
 
 ### Player
 - Match a subtitle to the voices: LocalFlix listens to the video and moves the subtitle, also for another frame rate
