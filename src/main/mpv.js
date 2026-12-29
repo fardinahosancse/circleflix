@@ -25,6 +25,9 @@ const OBSERVE = [
   'video-bitrate', 'audio-device', 'audio-device-list', 'af', 'media-title', 'seekable', 'sub-speed', 'sub-outline-size', 'audio-channels',
 ];
 
+// mpv cannot read inside app.asar, so package.json keeps this file outside of it.
+const ON_TOP = path.join(__dirname, 'on-top.lua').replace('app.asar', 'app.asar.unpacked');
+
 // Picture quality: how much work the graphics card does to scale and smooth the picture.
 const QUALITY = { light: ['--profile=fast'], normal: [], high: ['--profile=high-quality'] };
 
@@ -42,7 +45,7 @@ class Mpv extends EventEmitter {
       `--hwdec=${hwdec ? 'auto-safe' : 'no'}`, '--volume-max=200', '--audio-file-auto=no', '--sub-auto=fuzzy', '--slang=', '--subs-with-matching-audio=yes',
       '--cache=auto', `--demuxer-max-bytes=${ahead}MiB`, `--demuxer-max-back-bytes=${Math.round(ahead / 4)}MiB`, '--demuxer-readahead-secs=300', '--network-timeout=20',
       '--audio-client-name=LocalFlix', '--screenshot-format=png',
-      ...scripts.map((f) => `--scripts-append=${f}`), ...shaders.map((f) => `--glsl-shaders-append=${f}`),
+      ...[ON_TOP, ...scripts].map((f) => `--scripts-append=${f}`), ...shaders.map((f) => `--glsl-shaders-append=${f}`),
     ], { windowsHide: true, stdio: 'ignore' });
     this.proc.on('error', (e) => this.end(e.code === 'ENOENT' ? 'The mpv player is missing. Reinstall LocalFlix.' : e.message));
     this.proc.on('exit', () => this.end('The player stopped unexpectedly.'));

@@ -165,6 +165,7 @@ class MainActivity : Activity() {
     private inner class Bridge {
         @JavascriptInterface fun savedName() = computer.name
         @JavascriptInterface fun tv() = tv
+        @JavascriptInterface fun version() = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
         @JavascriptInterface fun search() = runOnUiThread { this@MainActivity.search() }
         @JavascriptInterface fun pair(address: String, code: String) {
             thread {

@@ -7,8 +7,8 @@ android {
         applicationId = "net.localflix.share"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "2.2.0"
     }
     buildTypes {
         // The published APK: phones and TVs. x86_64 is for the emulator.

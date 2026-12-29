@@ -1,24 +1,29 @@
 /* ---------- Shell ---------- */
 .titlebar { position: fixed; inset: 0 0 auto 0; height: 40px; -webkit-app-region: drag; z-index: 40; }
 /* A slim rail of icons; pointing at it or tabbing into it slides the names out over the page. */
-.sidebar { position: fixed; inset: 0 auto 0 0; width: var(--side); z-index: 50; display: flex; flex-direction: column; padding: 18px 12px 12px; overflow: hidden; background: linear-gradient(90deg, rgb(var(--bgc) / .96), rgb(var(--bgc) / .7)); transition: width .25s var(--ease), box-shadow .25s; }
-.sidebar:is(:hover, :has(:focus-visible)) { width: 250px; background: var(--bg-2); box-shadow: 30px 0 80px rgb(0 0 0 / .55); }
+.sidebar { position: fixed; inset: 0 auto 0 0; width: var(--side); z-index: 50; display: flex; flex-direction: column; padding: 18px 12px 12px; overflow: hidden; transition: width .25s var(--ease); }
+/* No surface of its own, only a shade that fades into the picture behind it. */
+.sidebar::before { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, rgb(var(--bgc) / .35), rgb(var(--bgc) / 0)); }
+.sidebar::after { content: ''; position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, rgb(var(--bgc) / .97) 68%, rgb(var(--bgc) / 0)); opacity: 0; transition: opacity .25s; }
+.sidebar:is(:hover, :has(:focus-visible))::after { opacity: 1; }
+.sidebar:is(:hover, :has(:focus-visible)) { width: 320px; }
 .sidebar :is(.logo span, a > span:not(.dot), h6, .who > div:last-child, .scanline span) { opacity: 0; white-space: nowrap; transition: opacity .2s; }
 .sidebar:is(:hover, :has(:focus-visible)) :is(.logo span, a > span:not(.dot), h6, .who > div:last-child, .scanline span) { opacity: 1; }
 .sidebar:not(:hover, :has(:focus-visible)) .side-nav a .dot { position: absolute; right: 2px; top: 0; }
 .logo { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 14px; padding: 0 9px; margin-bottom: 20px; font: 28px/1 var(--display); letter-spacing: 1px; }
 .logo img { width: 34px; height: 34px; }
-.logo span img { width: auto; height: 30px; }
-.logo span { display: flex; }
+.logo span img { width: auto; height: 26px; }
+.logo span { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.logo small { font: 500 12px/1 'Plus Jakarta Sans', system-ui, sans-serif; letter-spacing: 0; color: var(--text-2); }
 .side-nav { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; overflow-y: auto; scrollbar-width: none; }
 .side-nav::-webkit-scrollbar { display: none; }
 .side-nav h6 { margin: 14px 14px 4px; font-size: 12px; font-weight: 600; color: var(--dim); }
-.side-nav a, .side-foot a { position: relative; display: flex; align-items: center; gap: 18px; flex: none; width: 100%; height: 40px; margin-bottom: 4px; padding: 0 16px; border-radius: 8px; font-weight: 500; color: var(--muted); transition: color .15s, background .15s; }
+.side-nav a, .side-foot a { position: relative; display: flex; align-items: center; gap: 18px; flex: none; width: 100%; max-width: 226px; height: 40px; margin-bottom: 4px; padding: 0 16px; border-radius: 8px; font-weight: 500; color: var(--text-2); transition: color .15s, background .15s; }
 .side-nav a:hover, .side-foot a:hover { color: var(--text); background: var(--glass); }
 .side-nav a.active, .side-foot a.active { color: var(--strong); background: var(--glass-2); }
 .side-nav a.active::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--accent); }
 .side-nav a .dot { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 600; display: grid; place-items: center; }
-.side-foot { padding-top: 10px; margin-top: 8px; border-top: 1px solid var(--line); }
+.side-foot { padding-top: 10px; margin-top: 8px; }
 .side-foot .who { height: 50px; margin-top: 4px; padding: 0 9px; }
 .side-foot .who b { display: block; color: var(--text); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
 .side-foot .who small { display: block; line-height: 1.25; }
@@ -26,7 +31,7 @@
 .scanline { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .scanline .spinner { width: 14px; height: 14px; border-width: 2px; }
 
-.topbar { position: fixed; left: var(--side); right: 0; top: 0; height: var(--top); z-index: 45; display: flex; align-items: center; gap: 10px; padding: 0 160px 0 40px; border-bottom: 1px solid transparent; transition: background .3s, border-color .3s; pointer-events: none; }
+.topbar { position: fixed; left: 0; right: 0; top: 0; height: var(--top); z-index: 45; display: flex; align-items: center; gap: 10px; padding: 0 160px 0 calc(var(--side) + 40px); border-bottom: 1px solid transparent; transition: background .3s, border-color .3s; pointer-events: none; }
 .topbar > * { pointer-events: auto; }
 .topbar.solid { background: rgb(var(--bgc) / .95); border-color: var(--line); }
 .search { -webkit-app-region: no-drag; width: 280px; min-width: 120px; height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 8px; background: rgb(var(--bgc) / .62); border: 1px solid var(--line-2); color: var(--muted); margin-left: auto; transition: border-color .2s, background .2s; }
@@ -44,7 +49,7 @@
 .hero-bg img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 20%; animation: heroIn .8s var(--ease); }
 @keyframes heroIn { from { opacity: 0; } to { opacity: 1; } }
 .hero.soft .hero-bg img { filter: blur(34px) saturate(1.3) brightness(.75); transform: scale(1.15); }
-.hero-shade { background: linear-gradient(90deg, rgb(var(--bgc) / .94) 0%, rgb(var(--bgc) / .66) 34%, rgb(var(--bgc) / 0) 72%), linear-gradient(0deg, var(--bg) 0%, rgb(var(--bgc) / 0) 42%); }
+.hero-shade { background: linear-gradient(90deg, rgb(var(--bgc) / .8) 0%, rgb(var(--bgc) / .62) 34%, rgb(var(--bgc) / 0) 72%), linear-gradient(0deg, var(--bg) 0%, rgb(var(--bgc) / 0) 42%); }
 .hero-poster { position: absolute; right: 7%; top: 53%; height: 70%; aspect-ratio: 2 / 3; transform: translateY(-50%); border-radius: 12px; overflow: hidden; box-shadow: 0 30px 70px rgb(0 0 0 / .5); }
 .hero:not(.soft) .hero-poster { display: none; }
 .hero-poster img { width: 100%; height: 100%; object-fit: cover; }

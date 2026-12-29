@@ -711,6 +711,12 @@ function bindGlobal() {
   $('#openBtn').title = 'Open a file or address (Ctrl+O)';
   $('#openBtn').onclick = openUrlDialog;
   const splash = new Promise((r) => setTimeout(r, 2000));
+  window.lf.info().then(({ version }) => {
+    $('#version').textContent = `Version ${version}`;
+    $('.logo').title = `LocalFlix ${version}`;
+    const own = window.lf.phone ? window.lf.phone.version : version; // the Android app has a version of its own
+    if (own && $('#splashVersion')) $('#splashVersion').textContent = `Version ${own}`;
+  }).catch(() => {});
   [S.info, S.prov] = await Promise.all([window.lf.info(), window.lf.provider.active(), refreshStore(), loadLibrary()]);
   applyTheme(S.store.prefs.theme);
   await initDownloads();

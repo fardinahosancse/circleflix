@@ -8,7 +8,7 @@
 .tv .splash *, .tv .splash::before { animation-duration: 1ms; animation-delay: 0s; }
 
 /* room at the edges: some TVs cut them off */
-.tv .topbar { padding: 14px 56px 0 40px; }
+.tv .topbar { padding: 14px 56px 0 calc(var(--side) + 40px); }
 .tv .sidebar { padding: 26px 16px 22px 20px; }
 .tv .page { padding-right: 56px; }
 .tv .topbar .mode button:not(.on) { display: none; }

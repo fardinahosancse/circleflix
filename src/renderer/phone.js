@@ -66,7 +66,7 @@
   });
 
   window.lf = {
-    phone: { tv, wake: () => {}, bind: (b) => { back = b.back; }, disconnect: async () => { await call('phone:leave')().catch(() => {}); app.disconnect(); } },
+    phone: { tv, version: app.version ? app.version() : '', wake: () => {}, bind: (b) => { back = b.back; }, disconnect: async () => { await call('phone:leave')().catch(() => {}); app.disconnect(); } },
     image: (u) => (isProvider(u) ? viaComputer('lf-img', u.href) : u.href),
     info: call('app:info'), ready: none(), onOpen: on('open'), pathOf: () => '', onGo: on('go'),
     setTheme: async (t) => { app.theme(t); return call('ui:theme')(t); },

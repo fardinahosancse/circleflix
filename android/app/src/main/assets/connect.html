@@ -25,6 +25,7 @@
   .busy { display: flex; align-items: center; gap: 12px; color: #9c9b98; }
   .busy i { width: 18px; height: 18px; border: 2px solid #3a3b40; border-top-color: #fff; border-radius: 50%; animation: r .8s linear infinite; }
   @keyframes r { to { transform: rotate(1turn); } }
+  #version { position: fixed; right: 20px; bottom: 16px; color: #9c9b98; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -32,7 +33,9 @@
   <img src="logo.svg" alt="LocalFlix">
   <div id="v"></div>
 </main>
+<small id="version"></small>
 <script>
+  document.getElementById('version').textContent = `Version ${LocalCast.version()}`;
   const v = document.getElementById('v');
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const found = new Map();

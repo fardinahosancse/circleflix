@@ -6,8 +6,7 @@ This is a living document. [How to keep it up to date](#how-to-keep-this-log-up-
 | | |
 | --- | --- |
 | Last update | 29 December 2026 |
-| Published | LocalFlix 2.0.0 for Windows and LocalCast Share 1.0.0 for Android |
-| In the code, not published yet | LocalFlix 2.1.0 and LocalCast Share 1.1.0 (phones and Android TV) |
+| Published | [LocalFlix 2.2.0](https://github.com/fardinahosancse/circleflix/releases/tag/v2.2.0) for Windows and LocalCast Share 2.2.0 for Android phones and TVs |
 | Automatic tests | 37, all pass |
 
 **Status words**
@@ -59,10 +58,9 @@ The idea behind it: the playback of mpv, the formats of VLC, the order of Jellyf
 
 | # | What | Why it is open |
 | --- | --- | --- |
-| 1 | Publish release 2.1.0 with both exe files and LocalCast Share 1.1.0 | The code is ready. Publishing waits for a decision. Steps: [How to release](#15-how-to-release) |
-| 2 | Try LocalCast Share on a real Android TV | Only tested on a phone emulator set to TV size, with the keys of a remote control |
-| 3 | Try LocalCast Share on a real phone | Only tested on an emulator |
-| 4 | Install 2.x over a real CircleFlix 1.x | The takeover of old data is written, the installer itself was not run over an old installation |
+| 1 | Try LocalCast Share on a real Android TV | Only tested on a phone emulator set to TV size, with the keys of a remote control |
+| 2 | Try LocalCast Share on a real phone | Only tested on an emulator |
+| 3 | Install 2.x over a real CircleFlix 1.x | The takeover of old data is written, the installer itself was not run over an old installation |
 
 ### 2.2 Built, but not tried in the real app
 
@@ -121,7 +119,9 @@ The idea behind it: the playback of mpv, the formats of VLC, the order of Jellyf
 Published as [v2.0.0](https://github.com/fardinahosancse/circleflix/releases/tag/v2.0.0) with three files:
 `LocalFlix-Setup-2.0.0.exe`, `LocalFlix-Portable-2.0.0.exe` and `LocalCast-Share-1.0.0.apk`.
 
-### 29 December 2026: LocalFlix 2.1.0 (not published yet)
+### 29 December 2026: LocalFlix 2.2.0
+
+The version number 2.1.0 was prepared but never published: its video could stay black. The tag `v2.1.0` has no release. From 2.2.0 on, the Windows and the Android app carry the same number.
 
 The rest of the roadmap, Android TV, the quieter design, and this log. The short form is in the [changelog](../../CHANGELOG.md).
 
@@ -148,13 +148,17 @@ The rest of the roadmap, Android TV, the quieter design, and this log. The short
 | 15 | New logo everywhere | App, installer, phone, README | Done |
 | 16 | Opening animation | Letters drop, stand, and light runs over them | Done |
 | 17 | Push to GitHub, exe and APK in one release | [v2.0.0](https://github.com/fardinahosancse/circleflix/releases/tag/v2.0.0) | Done |
-| 18 | README and all documents with proper pictures | Done for 2.0.0, renewed for 2.1.0 except one picture | Done |
+| 18 | README and all documents with proper pictures | Done for 2.0.0, renewed for 2.2.0 except one picture | Done |
 | 19 | Icon as a white outline without a background | Done. Android launchers always need a background, there it is the dark colour of the app | Done |
 | 20 | The remaining player features | See [Player](#52-player) | Done |
 | 21 | No phone as a remote control | Not built | Left out |
 | 22 | Android TV | See [TV](#62-android-tv) | Done on an emulator, real TV pending |
 | 23 | Follow the unslop skill and make the design beautiful | See [Design](#7-done-design) | Done |
 | 24 | This log in its own folder, on GitHub | `docs/localflix/LOG.md` | Done |
+| 25 | Video is black although it plays | Fixed, see [chapter 11](#11-problems-found-and-fixed) | Done |
+| 26 | Side bar see-through like Prime Video | The picture reaches under it, with a soft shade | Done |
+| 27 | Version on the opening screen and at the logo | Bottom right corner on computer, phone and TV. At the logo when the side bar is open | Done |
+| 28 | Same version for Windows and Android | Both are 2.2.0 | Done |
 
 ---
 
@@ -172,12 +176,12 @@ The rest of the roadmap, Android TV, the quieter design, and this log. The short
 | Wrong title or poster | 2.0.0 | Search again, or choose your own picture |
 | Search, filters, sorting | 2.0.0 | By title, year, genre, actor and director |
 | Home | 2.0.0 | Continue watching, tonight's picks, recently added, genres, *Surprise me* |
-| Edit details | 2.1.0 | Your own title, year, genres and description win over every catalog |
-| Collections | 2.1.0 | Any titles in your order, played one after another |
-| M3U playlists | 2.1.0 | Import and export. Files are written relative to the playlist, so the folder can be moved |
-| Leave out a folder | 2.1.0 | A folder inside a library folder can be skipped |
-| Duplicates | 2.1.0 | Lists the same film or episode with the best quality first. LocalFlix never deletes files |
-| Check for damage | 2.1.0 | Reads picture and sound of every file of a title and lists the places with errors |
+| Edit details | 2.2.0 | Your own title, year, genres and description win over every catalog |
+| Collections | 2.2.0 | Any titles in your order, played one after another |
+| M3U playlists | 2.2.0 | Import and export. Files are written relative to the playlist, so the folder can be moved |
+| Leave out a folder | 2.2.0 | A folder inside a library folder can be skipped |
+| Duplicates | 2.2.0 | Lists the same film or episode with the best quality first. LocalFlix never deletes files |
+| Check for damage | 2.2.0 | Reads picture and sound of every file of a title and lists the places with errors |
 
 ### 5.2 Player
 
@@ -191,11 +195,11 @@ The rest of the roadmap, Android TV, the quieter design, and this log. The short
 | Chapters, speed, single frames, repeat a part, screenshots | 2.0.0 |
 | Picture in picture, sleep timer | 2.0.0 |
 | Preview picture on the seek bar | 2.0.0 |
-| Ask before continuing in the middle | 2.1.0 |
-| Skip intros and credits, by button or by itself | 2.1.0 |
-| Next episode offered when the credits begin | 2.1.0 |
-| Bookmarks with names, jump to a typed time | 2.1.0 |
-| Own keyboard shortcuts, mouse click and mouse wheel | 2.1.0 |
+| Ask before continuing in the middle | 2.2.0 |
+| Skip intros and credits, by button or by itself | 2.2.0 |
+| Next episode offered when the credits begin | 2.2.0 |
+| Bookmarks with names, jump to a typed time | 2.2.0 |
+| Own keyboard shortcuts, mouse click and mouse wheel | 2.2.0 |
 
 **Subtitles**
 
@@ -206,9 +210,9 @@ The rest of the roadmap, Android TV, the quieter design, and this log. The short
 | Search in OpenSubtitles and SubDL, by itself if you like | 2.0.0 |
 | Delay, and sync by pressing a button when a line is heard | 2.0.0 |
 | Size, position, colour, dark box | 2.0.0 |
-| **Match to the voices**: listens to the video and corrects a shifted subtitle, and one made for another frame rate | 2.1.0 |
-| Font, outline, shadow, four ready-made styles | 2.1.0 |
-| Subtitles move up while the controls are visible | 2.1.0 |
+| **Match to the voices**: listens to the video and corrects a shifted subtitle, and one made for another frame rate | 2.2.0 |
+| Font, outline, shadow, four ready-made styles | 2.2.0 |
+| Subtitles move up while the controls are visible | 2.2.0 |
 
 **Sound**
 
@@ -216,27 +220,27 @@ The rest of the roadmap, Android TV, the quieter design, and this log. The short
 | --- | --- |
 | Audio track, remembered language, delay, output device | 2.0.0 |
 | Even out loud and quiet parts | 2.0.0 |
-| Equalizer, clearer voices | 2.1.0 |
-| Speaker layout | 2.1.0 |
-| Audio from a separate file | 2.1.0 |
-| Own volume for one title | 2.1.0 |
+| Equalizer, clearer voices | 2.2.0 |
+| Speaker layout | 2.2.0 |
+| Audio from a separate file | 2.2.0 |
+| Own volume for one title | 2.2.0 |
 
 **Picture**
 
 | Feature | Since |
 | --- | --- |
 | Shape, rotation, crop, deinterlace, brightness, contrast, colours | 2.0.0 |
-| Ready-made looks, and settings remembered per title | 2.1.0 |
-| Quality levels Light, Normal and High | 2.1.0 |
-| Read ahead 128 MB, 512 MB or 1 GB for videos from the network | 2.1.0 |
+| Ready-made looks, and settings remembered per title | 2.2.0 |
+| Quality levels Light, Normal and High | 2.2.0 |
+| Read ahead 128 MB, 512 MB or 1 GB for videos from the network | 2.2.0 |
 
 **For the curious**
 
 | Feature | Since |
 | --- | --- |
-| Live playback details | 2.1.0 |
-| Problem report without folder names or addresses | 2.1.0 |
-| Add-ons: mpv scripts (`.lua`, `.js`) and picture shaders (`.glsl`, `.hook`), off until switched on | 2.1.0 |
+| Live playback details | 2.2.0 |
+| Problem report without folder names or addresses | 2.2.0 |
+| Add-ons: mpv scripts (`.lua`, `.js`) and picture shaders (`.glsl`, `.hook`), off until switched on | 2.2.0 |
 
 #### Keyboard shortcuts
 
@@ -277,10 +281,10 @@ The digits jump to 10 to 90 percent and `Esc` goes back. These cannot be changed
 | Statistics | 1.0.0 | Time watched, time of day, most watched |
 | Dark and light theme | 1.0.0 | Saved per profile |
 | Encrypted keys | 2.0.0 | With the Windows account. Never shown to a page or a phone |
-| Private session | 2.1.0 | Nothing is written down until it ends or LocalFlix closes. Phones keep their own history |
-| Limited history | 2.1.0 | Forever, 1 year, 90 days or 30 days |
-| Size of text and buttons | 2.1.0 | 90 to 150 percent |
-| Window | 2.1.0 | Opens maximized if it was closed that way |
+| Private session | 2.2.0 | Nothing is written down until it ends or LocalFlix closes. Phones keep their own history |
+| Limited history | 2.2.0 | Forever, 1 year, 90 days or 30 days |
+| Size of text and buttons | 2.2.0 | 90 to 150 percent |
+| Window | 2.2.0 | Opens maximized if it was closed that way |
 
 ---
 
@@ -296,13 +300,13 @@ The digits jump to 10 to 90 percent and `Esc` goes back. These cannot be changed
 | Pairing | 1.0.0 | 6-digit code for one phone. Five wrong codes give a new code and a pause of a minute |
 | Shared progress | 1.0.0 | Stop on the phone, continue on the computer |
 | Remove a phone | 1.0.0 | In Settings, at once |
-| Subtitle outline, shadow and speed, equalizer, bookmarks | 1.1.0 | As on the computer |
+| Subtitle outline, shadow and speed, equalizer, bookmarks | 2.2.0 | As on the computer |
 
 A phone sees no folder names, cannot change folders, downloads, providers or keys, and works only from private network addresses.
 
 ### 6.2 Android TV
 
-Since 1.1.0, in the same APK.
+Since 2.2.0, in the same APK.
 
 | Feature | Detail |
 | --- | --- |
@@ -319,12 +323,13 @@ Since 1.1.0, in the same APK.
 | Step | What changed |
 | --- | --- |
 | 2.0.0 | Slim side bar, large hero, tabs, rows, numbered chart, new logo, opening animation |
-| 2.1.0 colour | Neutral greys instead of blue surfaces. Amber is the only accent: progress, selection, switches |
-| 2.1.0 type | Fewer and lighter weights, no labels in capitals. The large film title type stays |
-| 2.1.0 shapes | Five corner sizes instead of more than fifteen, fewer frames |
-| 2.1.0 motion | Cards no longer jump or grow. A white ring marks the one you point at |
-| 2.1.0 pages | Settings with names on the left and controls on the right, statistics as large numbers, calm folder list |
-| 2.1.0 detail | The line with a round head from the seek bar marks everything that is partly watched |
+| 2.2.0 colour | Neutral greys instead of blue surfaces. Amber is the only accent: progress, selection, switches |
+| 2.2.0 type | Fewer and lighter weights, no labels in capitals. The large film title type stays |
+| 2.2.0 shapes | Five corner sizes instead of more than fifteen, fewer frames |
+| 2.2.0 motion | Cards no longer jump or grow. A white ring marks the one you point at |
+| 2.2.0 pages | Settings with names on the left and controls on the right, statistics as large numbers, calm folder list |
+| 2.2.0 side bar | No surface of its own. The picture of a title runs under it |
+| 2.2.0 detail | The line with a round head from the seek bar marks everything that is partly watched |
 
 The direction came from the [unslop](https://heydamir.design/unslop) guide by Damir Sokolovsky (CC BY 4.0).
 
@@ -434,10 +439,11 @@ The direction came from the [unslop](https://heydamir.design/unslop) guide by Da
 | Cancelled downloads left files and empty folders | Everything of the download is removed | 2.0.0 |
 | Cancelling one episode broke another that was starting | Each download is stopped on its own | 2.0.0 |
 | A finished download was lost when another program held the file | It is tried again for a moment | 2.0.0 |
-| Check for damage took as long as the film | The sound clock is switched off | 2.1.0 |
-| Check for damage stopped forever at a damaged place | Picture and sound are read one after the other | 2.1.0 |
-| The library could be written after the app had closed | Late work is ignored. Found by an automatic test | 2.1.0 |
-| Subtitles were hidden behind the controls | They move up while the controls are visible | 2.1.0 |
+| Check for damage took as long as the film | The sound clock is switched off | 2.2.0 |
+| Check for damage stopped forever at a damaged place | Picture and sound are read one after the other | 2.2.0 |
+| The library could be written after the app had closed | Late work is ignored. Found by an automatic test | 2.2.0 |
+| Video stayed black while the sound played | Chromium could put a black window of its own above the one mpv draws into. `src/main/on-top.lua` keeps mpv on top | 2.2.0 |
+| Subtitles were hidden behind the controls | They move up while the controls are visible | 2.2.0 |
 
 ---
 
@@ -490,7 +496,7 @@ What has not been tried is in [Pending](#2-pending).
 | `src/main/library.js` | Library index, folders, artwork, duplicates |
 | `src/main/names.js` | Titles from file names |
 | `src/main/metadata.js`, `tmdb.js` | Details and pictures |
-| `src/main/player.js`, `mpv.js` | Player windows and mpv |
+| `src/main/player.js`, `mpv.js`, `on-top.lua` | Player windows and mpv |
 | `src/main/sound.js` | Matching subtitles, finding intros and credits |
 | `src/main/subtitles.js`, `integrations.js` | Subtitle services and encrypted keys |
 | `src/main/providers/` | Provider files |
@@ -521,11 +527,11 @@ Removing a folder from the library never deletes a video.
 
 ## 15. How to release
 
-1. Set the version in `package.json` and `package-lock.json`, and for the app `versionCode` and `versionName` in `android/app/build.gradle.kts`.
+1. Set the same version in `package.json`, `package-lock.json` and `versionName` in `android/app/build.gradle.kts`, and raise `versionCode` there by one.
 2. Update the changelog and this log. Run `npm test`.
-3. Push `main`, then push a tag such as `v2.1.0`. GitHub builds both exe files and publishes the release.
+3. Push `main`, then push a tag such as `v2.2.0`. GitHub builds both exe files and publishes the release.
 4. On the computer that holds the signing key, run `gradlew assembleRelease` in `android/`.
-5. Add the APK to the release: `gh release upload v2.1.0 LocalCast-Share-1.1.0.apk`.
+5. Add the APK to the release: `gh release upload v2.2.0 LocalCast-Share-2.2.0.apk`.
 6. Check that the release page lists two exe files and one APK.
 
 ---

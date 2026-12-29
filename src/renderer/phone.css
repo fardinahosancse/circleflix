@@ -7,8 +7,9 @@
 
 /* the rail becomes a bar at the bottom */
 .phone .sidebar, .phone .sidebar:is(:hover, :has(:focus-visible)) { inset: auto 0 0 0; width: auto; height: calc(var(--nav) + var(--safe-b)); flex-direction: row; padding: 6px 6px var(--safe-b); background: rgb(var(--bgc) / .97); border-top: 1px solid var(--line); box-shadow: none; }
+.phone .sidebar::before, .phone .sidebar::after { display: none; }
 .phone .side-nav, .phone .side-foot { display: contents; } /* one row of equal tabs */
-.phone .side-nav a, .phone .side-foot a, .phone .side-foot .who { flex: 1; min-width: 48px; width: auto; height: 50px; margin: 0; padding: 0 4px; flex-direction: column; justify-content: center; gap: 3px; }
+.phone .side-nav a, .phone .side-foot a, .phone .side-foot .who { flex: 1; min-width: 48px; width: auto; max-width: none; height: 50px; margin: 0; padding: 0 4px; flex-direction: column; justify-content: center; gap: 3px; }
 .phone .side-nav a > span:not(.dot), .phone .side-foot a > span { opacity: 1 !important; font-size: 10px; line-height: 1; }
 .phone .side-nav a:is([href="#/movies"], [href="#/series"], [href="#/history"]) { display: none; } /* tabs and Home lead there */
 .phone .side-nav a.active::before { left: 30%; right: 30%; top: -6px; bottom: auto; width: auto; height: 3px; }

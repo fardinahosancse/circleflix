@@ -2,7 +2,9 @@
 
 All notable changes to LocalFlix (CircleFlix in version 1) are listed here.
 
-## 2.1.0 — 2026-12-29
+## 2.2.0 — 2026-12-29
+
+LocalFlix and LocalCast Share now share one version number. Version 2.1.0 was never published, its changes are listed here.
 
 ### Player
 - Match a subtitle to the voices: LocalFlix listens to the video and moves the subtitle, also for another frame rate
@@ -19,13 +21,18 @@ All notable changes to LocalFlix (CircleFlix in version 1) are listed here.
 - Leave out folders, list duplicates, check files for damage
 - Private session, limited history, size of text and buttons; the window opens maximized if it was closed that way
 
-### LocalCast Share 1.1.0
+### LocalCast Share
 - Android TV: starts from the TV's home screen and works with the remote control
 - Outline, shadow and speed of subtitles work on the phone too
 
 ### Design
 - Quieter pages: neutral greys, one accent colour, fewer frames and effects, settings in two columns
 - Subtitles move up while the controls are visible
+- The picture of a title reaches under the side bar, which is only a soft shade now
+- The version is shown on the opening screen, and next to the logo when the side bar is open
+
+### Fixed
+- Video stayed black while the sound played, although the seek bar showed previews
 
 ## 2.0.0 — 2026-12-29
 

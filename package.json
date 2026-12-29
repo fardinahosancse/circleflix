@@ -1,6 +1,6 @@
 {
   "name": "localflix",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Offline movie and series library with a professional mpv-based player",
   "main": "src/main/main.js",
   "scripts": {
@@ -43,6 +43,9 @@
       "src/**/*",
       "build/icon.*",
       "package.json"
+    ],
+    "asarUnpack": [
+      "src/main/on-top.lua"
     ],
     "win": {
       "target": [
