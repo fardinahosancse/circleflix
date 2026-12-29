@@ -1,681 +1,744 @@
+// Player controls. The picture is drawn by mpv in the window underneath; this page is transparent and
+// talks to mpv through the main process: `M` mirrors mpv's properties, set()/command() change them.
 import { icon } from './icons.js';
-import { S, esc, img, art, fmtTime, toast, playlist, histKey, afterPlayerClose } from './app.js';
+import { esc, art, fmtTime, toast, histKey, epTag } from './util.js';
 
-// The video is served by the local ffmpeg gateway as a live fMP4 stream that starts at `offset`.
-// So the absolute position is offset + video.currentTime, and the timeline comes from ffprobe.
+const api = window.lf.player;
+const root = document.getElementById('player');
+const phone = window.lf.phone; // LocalCast Share: touch instead of a mouse, see phone.js
+const $ = (sel) => root.querySelector(sel);
 
-let P = null;
-export const isPlayerOpen = () => Boolean(P && !P.mini); // a minimized player leaves the app usable
+const LANGS = { eng: 'English', en: 'English', hin: 'Hindi', hi: 'Hindi', ben: 'Bengali', bn: 'Bengali', tam: 'Tamil', ta: 'Tamil', tel: 'Telugu', te: 'Telugu', mal: 'Malayalam', ml: 'Malayalam', kan: 'Kannada', kn: 'Kannada', jpn: 'Japanese', ja: 'Japanese', kor: 'Korean', ko: 'Korean', spa: 'Spanish', es: 'Spanish', fre: 'French', fra: 'French', fr: 'French', ger: 'German', deu: 'German', de: 'German', ita: 'Italian', it: 'Italian', chi: 'Chinese', zho: 'Chinese', zh: 'Chinese', rus: 'Russian', ru: 'Russian', por: 'Portuguese', pt: 'Portuguese', ara: 'Arabic', ar: 'Arabic', tur: 'Turkish', tr: 'Turkish', urd: 'Urdu', ur: 'Urdu', ind: 'Indonesian', id: 'Indonesian', tha: 'Thai', th: 'Thai' };
+const langName = (code) => (code && code !== 'und' ? LANGS[code.toLowerCase()] || code.toUpperCase() : 'Unknown language');
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
+const ASPECTS = [['-1', 'Original'], ['16:9', '16:9'], ['4:3', '4:3'], ['21:9', '21:9'], ['1:1', '1:1']];
+const SUB_COLORS = [['#FFFFFF', 'White'], ['#FFE14D', 'Yellow'], ['#7CE0FF', 'Cyan'], ['#9BF59B', 'Green']];
+const SUB_LANGS = [['en', 'English'], ['bn', 'Bengali'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['zh', 'Chinese'], ['nl', 'Dutch'], ['fr', 'French'], ['de', 'German'], ['id', 'Indonesian'], ['it', 'Italian'], ['ja', 'Japanese'], ['ko', 'Korean'], ['ms', 'Malay'], ['ml', 'Malayalam'], ['fa', 'Persian'], ['pl', 'Polish'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['es', 'Spanish'], ['ta', 'Tamil'], ['te', 'Telugu'], ['th', 'Thai'], ['tr', 'Turkish'], ['ur', 'Urdu'], ['vi', 'Vietnamese'], ['', 'Any language']];
+const NIGHT_AF = 'lavfi=[dynaudnorm=f=250:g=15]';
 
-const LANGS = { eng: 'English', en: 'English', hin: 'Hindi', hi: 'Hindi', ben: 'Bengali', bn: 'Bengali', tam: 'Tamil', tel: 'Telugu', mal: 'Malayalam', kan: 'Kannada', jpn: 'Japanese', ja: 'Japanese', kor: 'Korean', ko: 'Korean', spa: 'Spanish', es: 'Spanish', fre: 'French', fra: 'French', fr: 'French', ger: 'German', deu: 'German', de: 'German', ita: 'Italian', chi: 'Chinese', zho: 'Chinese', rus: 'Russian', por: 'Portuguese', ara: 'Arabic', tur: 'Turkish', urd: 'Urdu', ind: 'Indonesian', tha: 'Thai', und: 'Unknown' };
-const langName = (code) => (code ? LANGS[code.toLowerCase()] || code.toUpperCase() : 'Unknown');
-const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
-const $p = (sel) => document.querySelector(`#player ${sel}`);
+let P = null; // the current session
+let M = {}; // mpv properties
+let prefs = {};
+let settings = {};
+let history = {};
+let pip = false;
+let fullscreen = false;
 
-function mediaUrl(path, params) {
-  const q = new URLSearchParams({ t: S.media.token, ...params });
-  return `http://127.0.0.1:${S.media.port}/${path}?${q}`;
+const set = (name, value) => { M[name] = value; return api.set(name, value).catch((e) => toast(e.message, 'err')); };
+const command = (...args) => api.command(args).catch(() => {});
+const savePrefs = (p) => { Object.assign(prefs, p); window.lf.store.setPrefs(p); };
+// A language choice becomes the profile's default and is also remembered for this movie or series.
+function pickFor(choice) {
+  Object.assign(P.mine, choice);
+  const titles = { ...prefs.titles };
+  delete titles[P.post.id]; // re-added last, so the oldest go first
+  titles[P.post.id] = P.mine;
+  for (const id of Object.keys(titles).slice(0, -400)) delete titles[id];
+  const { delays, ...defaults } = choice;
+  savePrefs({ ...defaults, titles });
+}
+function setSubDelay(v) {
+  const delays = { ...P.mine.delays, [histKey(P.post.id, P.item)]: v };
+  if (!v) delete delays[histKey(P.post.id, P.item)];
+  pickFor({ delays });
+}
+const pos = () => P.drag ?? P.seekTo ?? M['time-pos'] ?? 0;
+const dur = () => M.duration || 0;
+const live = () => Boolean(P && P.ready && !dur());
+
+/* ---------------- session ---------------- */
+api.onMessage(({ type, data }) => {
+  if (type === 'session') start(data);
+  else if (type === 'window') onWindow(data);
+  else if (!P) return;
+  else if (type === 'prop') onProp(data.name, data.data);
+  else if (type === 'loaded') onLoaded();
+  else if (type === 'error') showError(data);
+  else if (type === 'end') { finish(); api.finished(); }
+});
+
+async function start({ post, items, index, startAt }) {
+  if (P) finish();
+  const s = await window.lf.store.get();
+  prefs = s.prefs;
+  history = s.history;
+  settings = s.settings;
+  document.documentElement.dataset.theme = 'dark';
+  M = {};
+  P = { post, items, item: null, acc: 0, sleep: null };
+  render();
+  loadItem(items[index], startAt);
 }
 
-/* ---------------- open / close ---------------- */
-export async function openPlayer(post, item, startAt = 0) {
-  if (P) await closePlayer(false);
-  const root = document.getElementById('player');
-  root.hidden = false;
-  P = {
-    post, list: playlist(post), item, info: null, offset: 0, duration: 0,
-    audio: 0, sub: null, cues: [], subAbort: null, subFrom: 0, subTo: 0, subDone: false, external: [],
-    mode: 'copy', rate: 1, lastSave: 0, nextQueued: false, upnextDismissed: false, uiTimer: null, raf: 0, panel: null,
-    subSize: S.store.prefs.subSize || 'md', seekVisual: null, mini: false, watchAcc: 0, lastStatCT: null,
-  };
-  renderShell();
-  document.addEventListener('keydown', onKey, true);
-  document.addEventListener('fullscreenchange', syncFsIcon);
-  await loadItem(item, startAt);
-}
-
-async function closePlayer(refresh = true) {
-  if (!P) return;
+// Saves everything and clears the page. The windows are closed by the main process.
+function finish() {
   saveProgress(true);
   flushWatch();
-  if (P.subAbort) P.subAbort.abort();
-  cancelAnimationFrame(P.raf);
-  clearTimeout(P.uiTimer);
-  clearInterval(P.statsTimer);
-  clearTimeout(P.upnextTimer);
-  const v = $p('video');
-  if (v) { v.pause(); v.removeAttribute('src'); v.load(); } // drops the HTTP request -> ffmpeg is killed
-  document.removeEventListener('keydown', onKey, true);
-  document.removeEventListener('fullscreenchange', syncFsIcon);
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  const root = document.getElementById('player');
-  root.hidden = true;
+  clearTimeout(P.uiTimer); clearTimeout(P.nextTimer); clearTimeout(P.sleepTimer);
+  P = null;
   root.innerHTML = '';
   root.className = 'player';
-  P = null;
-  if (refresh) await afterPlayerClose();
 }
 
-/* ---------------- shell ---------------- */
-function renderShell() {
-  const isSeries = P.post.type === 'series';
-  document.getElementById('player').innerHTML = `
-    <video id="pv" preload="auto"></video>
-    <div class="p-cover" id="pCover"><img id="pCoverImg" src="${img(P.post.image || P.post.imageSm) || art(P.post.name || P.post.title || '')}" alt="">
-      <div class="inner"><h2 id="pCoverTitle"></h2><p id="pCoverSub"></p></div></div>
-    <div class="p-loading" id="pLoad" hidden><div class="spinner"></div></div>
-    <div class="p-subs ${P.subSize}" id="pSubs"></div>
-    <div class="p-ui">
-      <div class="p-top">
-        <button class="pbtn" data-a="close" title="Back (Esc)">${icon('back', 24)}</button>
-        <button class="pbtn" data-a="mini" title="Minimize — keep watching while you browse (I)">${icon('pip', 22)}</button>
-        <div class="t"><b id="pTitle"></b><span id="pSub"></span></div>
-      </div>
-      <div class="p-click" data-a="surface"></div>
-      <div class="p-bottom">
-        <div class="seek" id="seek">
-          <div class="rail"><div class="buf" id="pBuf"></div><div class="fill" id="pFill"></div><div class="knob" id="pKnob"></div></div>
-          <div class="hover-t" id="pHover">0:00</div>
-        </div>
-        <div class="p-row">
-          <button class="pbtn big" data-a="toggle" id="pPlay" title="Play/Pause (Space)">${icon('play', 28)}</button>
-          <button class="pbtn" data-a="back10" title="Back 10s (←)">${icon('rewind', 24)}</button>
-          <button class="pbtn" data-a="fwd10" title="Forward 10s (→)">${icon('forward', 24)}</button>
-          <div class="vol">
-            <button class="pbtn" data-a="mute" id="pVolBtn" title="Mute (M)">${icon('volume', 24)}</button>
-            <input type="range" id="pVol" min="0" max="1" step="0.01">
-          </div>
-          <span class="p-time" id="pTime">0:00 / 0:00</span>
-          <span class="p-net" id="pNet" title="Download speed · how far ahead is cached"></span>
-          <span class="spacer"></span>
-          ${isSeries ? `<button class="pbtn" data-a="next" id="pNext" title="Next episode (N)">${icon('next', 24)}</button>
-          <button class="pbtn" data-a="eps" title="Episodes">${icon('list', 24)}</button>` : ''}
-          <button class="pbtn" data-a="tracks" id="pCC" title="Audio & Subtitles (C)">${icon('cc', 24)}</button>
-          <button class="pbtn" data-a="speed" title="Playback speed">${icon('speed', 24)}</button>
-          <button class="pbtn" data-a="fs" id="pFs" title="Fullscreen (F)">${icon('expand', 24)}</button>
-        </div>
-      </div>
-    </div>
-    <div id="pPanelHost"></div>
-    <div id="pUpnext"></div>
-    <div id="pErr"></div>
-    <div class="p-mini"><div class="t" id="pMiniT"></div>
-      <div class="tr"><button class="pbtn" data-m="expand" title="Expand">${icon('maximize2', 17)}</button><button class="pbtn" data-m="close" title="Close">${icon('x', 18)}</button></div>
-      <div class="c"><button class="pbtn" data-m="toggle" id="pMiniPlay">${icon('pause', 24)}</button></div></div>
-    <div class="p-minibar"><i id="pMiniFill"></i></div>`;
-
-  const v = $p('video');
-  v.volume = S.store.prefs.volume ?? 1;
-  const vol = $p('#pVol');
-  vol.value = v.volume;
-  vol.style.setProperty('--v', `${v.volume * 100}%`);
-  vol.oninput = () => { v.muted = false; v.volume = Number(vol.value); };
-
-  v.addEventListener('playing', () => { $p('#pCover').classList.add('gone'); P.seekVisual = null; syncPlayIcon(); });
-  v.addEventListener('pause', () => { syncPlayIcon(); showUi(); });
-  v.addEventListener('play', syncPlayIcon);
-  v.addEventListener('timeupdate', onTime);
-  v.addEventListener('volumechange', onVolume);
-  v.addEventListener('ended', () => { if (nextItem()) playNext(); else { saveProgress(true); closePlayer(); } });
-  v.addEventListener('error', onVideoError);
-
-  const root = document.getElementById('player');
-  root.addEventListener('mousemove', showUi);
-  root.addEventListener('click', onClick);
-  root.addEventListener('dblclick', onDblClick);
-  bindSeek();
-  showUi();
-  P.raf = requestAnimationFrame(tick);
-  P.statsTimer = setInterval(pollStats, 1000);
-}
-
-function onDblClick(e) { if (P && !P.mini && e.target.closest('[data-a="surface"]')) toggleFs(); }
-
-/* ---------------- mini player ---------------- */
-function minimize() {
-  if (!P || P.mini) return;
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  closePanel();
-  P.mini = true;
-  const root = document.getElementById('player');
-  root.classList.add('mini');
-  root.classList.remove('ui', 'idle');
+async function loadItem(item, startAt = 0) {
   saveProgress(true);
-  afterPlayerClose(); // refresh progress bars on the page underneath
-}
-
-function expand() {
-  if (!P || !P.mini) return;
-  P.mini = false;
-  document.getElementById('player').classList.remove('mini');
-  showUi();
-}
-
-// Watch-time accounting for the profile page (content seconds actually played).
-function flushWatch() {
-  if (!P || P.watchAcc < 1) return;
-  const post = P.post;
-  const cats = post.ftp ? ['FTP Library'] : (post.categories || []).filter((c) => c.type === 'main' && c.name !== 'Featured Post').map((c) => c.name);
-  window.cf.store.addWatch({ seconds: P.watchAcc, hour: new Date().getHours(), cats, name: post.name || post.title, imageSm: post.imageSm || post.image || '', postId: post.id, type: post.type });
-  P.watchAcc = 0;
-}
-
-// Server-side read-ahead stats: how far ffmpeg has prepared the stream and how fast it downloads.
-async function pollStats() {
-  if (!P || !P.sid) return;
-  const sid = P.sid;
-  try {
-    const s = await (await fetch(mediaUrl('stats', { sid }))).json();
-    if (!P || P.sid !== sid || !s) return;
-    const now = performance.now();
-    if (P.netLast && s.bytes >= P.netLast.bytes) {
-      const inst = ((s.bytes - P.netLast.bytes) / ((now - P.netLast.t) / 1000)) || 0;
-      P.speed = P.speed == null ? inst : P.speed * 0.6 + inst * 0.4; // smoothed
-    }
-    P.netLast = { bytes: s.bytes, t: now };
-    if (s.start != null && !P.startFixed) { P.startFixed = true; P.offset = s.start; } // copied video starts on a keyframe
-    P.prepared = P.offset + s.preparedSec;
-    P.prepDone = s.done;
-    const ahead = Math.max(0, P.prepared - cur());
-    const mbps = (P.speed || 0) / 1048576;
-    $p('#pNet').innerHTML = s.local ? `${icon('circleCheck', 14)} Offline · playing from disk` : s.done
-      ? `${icon('check', 14)} Fully cached`
-      : `${icon('zap', 14)} ${mbps >= 0.1 ? mbps.toFixed(1) : '0.0'} MB/s <i></i> ${fmtTime(ahead)} cached`;
-  } catch { /* stream switching; next poll catches up */ }
-}
-
-function updateSpinner(v, now) {
-  if (!v.paused && v.currentTime !== P.lastCT) { P.lastCT = v.currentTime; P.lastAdv = now; }
-  const stalled = !v.paused && now - (P.lastAdv || 0) > 700;
-  const el = $p('#pLoad');
-  if (el.hidden === stalled) el.hidden = !stalled;
-}
-
-/* ---------------- loading an item ---------------- */
-async function loadItem(item, startAt) {
   flushWatch();
   const s = P;
-  P.item = item;
-  P.cues = []; P.sub = null; P.external = []; P.nextQueued = false; P.upnextDismissed = false; P.mode = 'copy';
-  if (P.subAbort) P.subAbort.abort();
-  $p('#pSubs').innerHTML = '';
-  $p('#pUpnext').innerHTML = '';
-  $p('#pErr').innerHTML = '';
-  $p('#pCover').classList.remove('gone');
-  const isSeries = P.post.type === 'series';
-  const name = P.post.name || P.post.title;
-  const sub = P.post.ftp ? (isSeries ? `#${item.episode + 1} · ${item.title}` : 'Direct FTP') : isSeries ? `S${item.season + 1} E${item.episode + 1} · ${item.title}` : [P.post.year, P.post.quality].filter(Boolean).join(' · ');
-  $p('#pTitle').textContent = name;
-  $p('#pSub').textContent = sub;
-  $p('#pCoverTitle').textContent = name;
-  $p('#pMiniT').textContent = isSeries ? `${name} · ${P.post.ftp ? '#' + (item.episode + 1) : `S${item.season + 1} E${item.episode + 1}`}` : name;
-  $p('#pCoverSub').textContent = isSeries ? sub : 'Preparing stream…';
-  const nb = $p('#pNext');
-  if (nb) nb.style.display = nextItem() ? '' : 'none';
-
+  clearTimeout(P.nextTimer);
+  Object.assign(P, { item, ready: false, ended: false, lastSave: 0, nextQueued: false, noNext: false, seekTo: null, drag: null, external: [], counted: false, watched: 0, lastPos: null, wantStart: startAt, find: null });
+  M['time-pos'] = undefined; M.duration = undefined; M['track-list'] = [];
+  const { post } = P;
+  const mine = { audioLang: prefs.audioLang, subLang: prefs.subLang, delays: {}, ...prefs.titles[post.id] };
+  P.mine = mine;
+  const sub = post.type === 'series' ? `${epTag(post, item)} · ${item.title}` : [post.year, post.quality].filter(Boolean).join(' · ');
+  $('#title').textContent = post.name;
+  $('#sub').textContent = sub;
+  $('#coverTitle').textContent = post.name;
+  $('#coverSub').textContent = sub;
+  $('#pipTitle').textContent = post.type === 'series' ? `${post.name} · ${epTag(post, item)}` : post.name;
+  $('#error').innerHTML = ''; $('#upnext').innerHTML = '';
+  $('#cover').classList.remove('gone');
+  root.classList.add('busy');
+  $('#next').hidden = !nextItem();
+  $('#prev').hidden = P.items.length < 2;
+  closePanel();
+  draw();
   try {
-    P.info = await window.cf.probe(item.url);
-  } catch (e) {
-    if (s !== P) return;
-    return showError(e.message || 'Could not open this file.');
-  }
-  if (s !== P) return;
-  P.duration = P.info.duration || 0;
-
-  // Default audio: remembered language > file default > first track.
-  const prefs = S.store.prefs;
-  const a = P.info.audio;
-  const byLang = prefs.audioLang && a.find((t) => t.lang === prefs.audioLang);
-  P.audio = (byLang || a.find((t) => t.isDefault) || a[0] || { index: 0 }).index;
-
-  if (startAt > P.duration - 15) startAt = 0; // finished? start over
-  startStream(startAt);
-
-  // Default subtitle: remembered language, preferring non-forced tracks.
-  if (prefs.subLang) {
-    const cands = P.info.subs.filter((t) => t.supported && t.lang === prefs.subLang);
-    const pick = cands.find((t) => !t.forced) || cands[0];
-    if (pick) selectSub({ kind: 'emb', index: pick.index, lang: pick.lang }, false);
-  }
-  window.cf.siblingSubs(item.url).then((list) => {
-    if (s !== P) return;
-    P.external = list || [];
-    if (!P.sub && prefs.subLang && P.external.length && !P.info.subs.some((t) => t.supported)) {
-      selectSub({ kind: 'ext', url: P.external[0].url, lang: prefs.subLang }, false);
-    }
-  });
+    const r = await api.load(item.url, {
+      start: startAt,
+      props: {
+        speed: M.speed || 1, volume: Math.round((prefs.volume ?? 1) * 100), 'sub-scale': prefs.subScale ?? 1, 'sub-pos': prefs.subPos ?? 96,
+        'sub-color': prefs.subColor || '#FFFFFF', 'sub-border-style': prefs.subBox ? 'background-box' : 'outline-and-shadow',
+        'sub-delay': mine.delays[histKey(post.id, item)] || 0, 'audio-delay': 0, 'ab-loop-a': 'no', 'ab-loop-b': 'no', sid: mine.subLang ? 'auto' : 'no', aid: 'auto',
+        alang: mine.audioLang || '', slang: mine.subLang && mine.subLang !== 'und' ? mine.subLang : '',
+      },
+    });
+    if (s !== P || P.item !== item) return;
+    P.local = r.local;
+  } catch (e) { if (s === P) showError(e.message); return; }
+  api.siblingSubs(item.url).then((list) => { if (s === P && P.item === item) { P.external = list || []; if (P.panel === 'subs') openPanel('subs', true); } }).catch(() => {});
 }
 
-function startStream(t) {
-  const v = $p('video');
-  t = Math.max(0, Math.min(t, Math.max(0, P.duration - 2)));
-  P.offset = t;
-  P.seekVisual = t;
-  P.sid = Math.random().toString(36).slice(2);
-  P.netLast = null; P.speed = null; P.prepared = t; P.prepDone = false; P.startFixed = false; P.lastStatCT = null;
-  setTimeout(pollStats, 350); setTimeout(pollStats, 800);
-  P.lastAdv = performance.now(); P.lastCT = -1;
-  $p('#pLoad').hidden = false;
-  v.src = mediaUrl('stream', { url: P.item.url, start: t, audio: P.audio, mode: P.mode, sid: P.sid });
-  v.defaultPlaybackRate = P.rate;
-  v.playbackRate = P.rate;
-  v.play().catch(() => {});
-  if (P.sub && P.sub.kind === 'emb' && (t < P.subFrom + 12 || (!P.subDone && t > P.subTo + 5))) loadSubs(P.sub, Math.max(0, t - 12));
+function onLoaded() {
+  P.ready = true;
+  $('#cover').classList.add('gone');
+  root.classList.remove('busy');
+  showUi();
+  const { item } = P;
+  setTimeout(() => { if (P && P.item === item && P.ready) autoSubs().catch(() => {}); }, 1200); // by then all tracks are listed
 }
 
-const cur = () => (P.seekVisual != null ? P.seekVisual : P.offset + ($p('video').currentTime || 0));
-
-function seekTo(t) {
-  const v = $p('video');
-  t = Math.max(0, Math.min(t, P.duration - 1));
-  const rel = t - P.offset;
-  const b = v.buffered;
-  for (let i = 0; i < b.length; i++) {
-    if (rel >= b.start(i) && rel <= b.end(i) - 0.5) { v.currentTime = rel; return; }
-  }
-  startStream(t);
-}
-
-function onVideoError() {
-  if (!P) return;
-  const v = $p('video');
-  if (!v.getAttribute('src')) return;
-  const at = cur();
-  if (P.mode === 'copy') {
-    P.mode = 'transcode';
-    toast('This video needs conversion — switching to compatibility mode');
-    startStream(at);
-    return;
-  }
-  showError('Playback failed. The file may be unavailable on the FTP server right now.');
+// Subtitles are on, but this video has none in the viewer's language: take the best match online.
+async function autoSubs() {
+  const { post, item, mine } = P;
+  const lang = mine.subLang;
+  if (!settings.autoSubs || !lang || lang === 'und' || live() || tracks('sub').some((t) => langName(t.lang) === langName(lang))) return;
+  if (!(await window.lf.apps.list()).some((s) => s.group === 'subtitles' && s.enabled)) return;
+  const two = (SUB_LANGS.find(([v, l]) => v && l === langName(lang)) || [''])[0];
+  if (!two) return;
+  const found = (await window.lf.subs.search({ ...searchFacts(), lang: two })).flatMap((g) => g.items);
+  const best = found.find((x) => x.exact) || found.find((x) => !x.ai && !x.forced);
+  if (!best || !P || P.item !== item || P.find) return;
+  await window.lf.subs.use(best.id);
+  if (P && P.item === item) toast(`${langName(two)} subtitle found for ${post.name}`);
 }
 
 function showError(msg) {
-  expand();
-  $p('#pLoad').hidden = true;
-  $p('#pErr').innerHTML = `<div class="p-error">${icon('alert', 46)}<h2 style="margin:0">Can’t play this title</h2><p>${esc(msg)}</p>
-    <div style="display:flex;gap:10px;justify-content:center"><button class="btn btn-primary btn-sm" data-a="retry">Try again</button><button class="btn btn-glass btn-sm" data-a="close">Close</button></div></div>`;
+  P.ready = false;
+  root.classList.remove('busy');
+  if (pip) api.window('full');
+  $('#error').innerHTML = `<div class="p-error" role="alert">${icon('alert', 44)}<h2>Can’t play this title</h2><p>${esc(msg)}</p>
+    <div class="acts"><button class="btn btn-primary btn-sm" data-a="retry">Try again</button><button class="btn btn-glass btn-sm" data-a="close">Close</button></div></div>`;
+  showUi();
 }
 
-/* ---------------- progress / history ---------------- */
-function nextItem() {
-  const i = P.list.findIndex((x) => x.season === P.item.season && x.episode === P.item.episode);
-  return i >= 0 ? P.list[i + 1] : null;
+/* ---------------- mpv state ---------------- */
+function onProp(name, value) {
+  M[name] = value;
+  switch (name) {
+    case 'time-pos': onTime(value); break;
+    case 'pause': syncPlay(); if (value) showUi(); break;
+    case 'volume': case 'mute': syncVolume(); break;
+    case 'speed': $('#speed').textContent = value && Math.abs(value - 1) > 0.001 ? `${+value.toFixed(2)}×` : ''; break;
+    case 'seeking': if (!value) P.seekTo = null; break;
+    case 'paused-for-cache': root.classList.toggle('busy', Boolean(value) || !P.ready); break;
+    case 'eof-reached': if (value && P.ready) onEnd(); break;
+    case 'sid': $('#ccBtn').classList.toggle('on', Boolean(value)); break;
+    case 'chapter-list': drawChapters(); break;
+    case 'duration': drawChapters(); draw(); break;
+    case 'ab-loop-a': case 'ab-loop-b': draw(); break;
+  }
+  if (P.panel && P.panel !== 'find' && !P.sliding && ['track-list', 'aid', 'sid', 'secondary-sid', 'chapter', 'speed', 'sub-delay', 'audio-delay', 'video-params', 'hwdec-current', 'audio-device-list'].includes(name)) openPanel(P.panel, true);
 }
+
+function onTime(t) {
+  if (t == null) return;
+  const step = P.lastPos == null ? 0 : t - P.lastPos;
+  P.lastPos = t;
+  if (P.ready && step > 0 && step < 1 + 0.5 * (M.speed || 1)) { // real playback, not a jump
+    const real = step / (M.speed || 1);
+    P.acc += real; P.watched += real;
+    if (!P.counted && P.watched >= Math.min(60, dur() ? dur() * 0.5 : 60)) { P.counted = true; flushWatch(true); }
+    else if (P.acc >= 30) flushWatch();
+  }
+  draw();
+  saveProgress();
+  const next = nextItem();
+  if (next && prefs.autoNext !== false && !P.noNext && P.ready && dur() > 300 && dur() - t < 25 && !$('#upnext').innerHTML) offerNext(next, 12);
+}
+
+function onEnd() {
+  if (P.ended) return;
+  P.ended = true;
+  saveProgress(true);
+  const next = nextItem();
+  if (P.sleep === 'end') { api.close(); return; }
+  if (next && prefs.autoNext !== false && !P.noNext) playNext();
+  else if (!next) api.close();
+  else showUi();
+}
+
+function offerNext(next, seconds) {
+  $('#upnext').innerHTML = `<div class="upnext"><small>Up next</small><b>${esc(epTag(P.post, next))} · ${esc(next.title)}</b>
+    <div class="acts"><button class="btn btn-primary btn-sm" data-a="next"><i style="animation-duration:${seconds}s"></i>${icon('play', 14)}<span>Play now</span></button>
+    <button class="btn btn-glass btn-sm" data-a="stay">Watch credits</button></div></div>`;
+  P.nextTimer = setTimeout(playNext, seconds * 1000);
+}
+
+/* ---------------- progress, history, statistics ---------------- */
+const indexNow = () => P.items.indexOf(P.item);
+const nextItem = () => (P.post.type === 'series' ? P.items[indexNow() + 1] : null);
 
 function entryFor(item, position, duration, completed) {
   const p = P.post;
   return {
-    key: histKey(p.id, item), postId: p.id, type: p.type, name: p.name || p.title, image: p.image, imageSm: p.imageSm,
-    quality: p.quality, year: p.year, season: item.season, episode: item.episode, epTitle: item.title, url: item.url,
-    position, duration, completed,
+    key: histKey(p.id, item), postId: p.id, type: p.type, name: p.name, image: p.image, imageSm: p.imageSm, backdrop: p.backdrop || '', ftp: p.ftp,
+    quality: p.quality, year: p.year, season: item.season, episode: item.episode, epTitle: item.title, url: item.url, position, duration, completed,
   };
 }
+const store = (e) => { history[e.key] = { ...history[e.key], ...e }; window.lf.store.upsertHistory(e); };
 
 function saveProgress(force = false) {
-  if (!P || !P.duration) return;
-  const t = cur();
+  if (!P || !P.item || !P.ready) return;
+  const t = M['time-pos'] || 0;
   const now = Date.now();
-  if (!force && now - P.lastSave < 5000) return;
-  if (t < 3) return;
+  if ((!force && now - P.lastSave < 5000) || t < 3) return;
   P.lastSave = now;
-  const completed = t / P.duration > 0.94 || P.duration - t < 45;
-  const e = entryFor(P.item, completed ? P.duration : t, P.duration, completed);
-  window.cf.store.upsertHistory(e);
-  S.store.history[e.key] = { ...e, updatedAt: now };
-  const nx = completed && nextItem();
-  if (nx && !P.nextQueued) { // queue the next episode so "Continue Watching" offers it
+  const d = dur();
+  const completed = d > 0 && (t / d > 0.94 || (d > 600 && d - t < 45));
+  store(entryFor(P.item, completed ? d : t, d, completed));
+  const next = completed && nextItem();
+  if (next && !P.nextQueued) { // "Continue watching" then offers the next episode
     P.nextQueued = true;
-    const k = histKey(P.post.id, nx);
-    if (!S.store.history[k] || S.store.history[k].completed) {
-      const ne = entryFor(nx, 0, 0, false);
-      setTimeout(() => window.cf.store.upsertHistory(ne), 50);
-      S.store.history[k] = { ...ne, updatedAt: now + 50 };
-    }
+    const h = history[histKey(P.post.id, next)];
+    if (!h || h.completed) store(entryFor(next, 0, 0, false));
   }
 }
 
-function playNext() {
-  const nx = nextItem();
-  if (!nx) return;
-  saveProgress(true);
-  const h = S.store.history[histKey(P.post.id, nx)];
-  loadItem(nx, h && !h.completed ? h.position : 0);
+function flushWatch(play = false) {
+  if (!P || (P.acc < 1 && !play)) return;
+  const p = P.post;
+  const cats = p.genres && p.genres.length ? p.genres : (p.categories || []).filter((c) => c.type === 'main' && c.name !== 'Featured Post').map((c) => c.name);
+  window.lf.store.addWatch({ seconds: P.acc, play, cats, name: p.name, imageSm: p.imageSm || p.image || '', postId: p.id, type: p.type });
+  P.acc = 0;
 }
 
-/* ---------------- subtitles ---------------- */
-function selectSub(sel, remember = true) {
-  if (P.subAbort) P.subAbort.abort();
-  P.cues = [];
-  P.sub = sel;
-  $p('#pSubs').innerHTML = '';
-  $p('#pCC').classList.toggle('on', Boolean(sel));
-  if (remember) window.cf.store.setPrefs({ subLang: sel ? sel.lang || 'und' : null }), (S.store.prefs.subLang = sel ? sel.lang || 'und' : null);
-  if (sel) loadSubs(sel, sel.kind === 'emb' ? P.offset : 0);
+function playItem(item) {
+  if (!item) return;
+  const h = history[histKey(P.post.id, item)];
+  loadItem(item, h && !h.completed ? h.position : 0);
+}
+function playNext() { if (P) playItem(nextItem()); }
+function playPrev() { if (pos() > 5 || indexNow() < 1) seekTo(0); else playItem(P.items[indexNow() - 1]); }
+
+/* ---------------- page ---------------- */
+function render() {
+  const { post } = P;
+  const cover = post.backdrop || post.imageFull || post.image || art(post.name);
+  const btn = (a, ic, title, extra = '', size = 23) => `<button class="pbtn" data-a="${a}" ${extra} title="${title}" aria-label="${title}">${icon(ic, size)}</button>`;
+  root.innerHTML = `
+    <div class="p-cover" id="cover"><img src="${esc(cover)}" alt=""><div class="inner"><h2 id="coverTitle"></h2><p id="coverSub"></p></div></div>
+    <div class="p-loading"><div class="spinner"></div></div>
+    <div class="p-surface" data-a="surface"></div>
+    <div class="p-top">
+      ${btn('close', 'back', 'Back (Esc)')}
+      <div class="t"><b id="title"></b><span id="sub"></span></div>
+      <div class="win">${btn('minimize', 'minus', 'Minimize', '', 18)}${btn('maximize', 'square', 'Maximize or restore', '', 15)}${btn('close', 'x', 'Close player', '', 19)}</div>
+    </div>
+    <div class="p-bottom">
+      <div class="seek" id="seek" role="slider" aria-label="Position" tabindex="-1">
+        <div class="rail"><div class="buf" id="buf"></div><div class="loop" id="loop"></div><div class="fill" id="fill"></div><div class="marks" id="marks"></div></div>
+        <div class="knob" id="knob"></div>
+        <div class="tip" id="tip"><img id="tipImg" alt="" hidden><span id="tipChapter"></span><b id="tipTime">0:00</b></div>
+      </div>
+      <div class="p-row">
+        ${btn('toggle', 'play', 'Play or pause (Space)', 'id="play"', 28)}
+        ${btn('prev', 'next', 'Previous episode (P)', 'id="prev"', 21)}
+        ${btn('back', 'rewind', `Back ${prefs.step || 10} seconds (←)`)}
+        ${btn('fwd', 'forward', `Forward ${prefs.step || 10} seconds (→)`)}
+        ${btn('next', 'next', 'Next episode (N)', 'id="next"', 21)}
+        <div class="vol">${btn('mute', 'volume', 'Mute (M)', 'id="volBtn"')}<input type="range" id="vol" min="0" max="200" step="1" aria-label="Volume"><small id="volPct"></small></div>
+        <button class="p-time" data-a="timeMode" title="Show time left or total" id="time">0:00</button>
+        <span class="p-net" id="net"></span>
+        <span class="spacer"></span>
+        <button class="pbtn wide" data-a="speed" title="Playback speed ([ and ])" aria-label="Playback speed">${icon('speed', 23)}<small id="speed"></small></button>
+        ${P.items.length > 1 ? btn('eps', 'list', post.type === 'series' ? 'Episodes (E)' : 'Files (E)') : ''}
+        ${btn('audio', 'music', 'Audio (A)')}
+        ${btn('subs', 'cc', 'Subtitles (C)', 'id="ccBtn"')}
+        ${btn('video', 'sliders', 'Picture and tools (V)')}
+        ${btn('pip', 'pip', 'Picture in picture (I)', '', 21)}
+        ${btn('fs', 'expand', 'Full screen (F)', 'id="fs"', 21)}
+      </div>
+    </div>
+    <div id="panel"></div>
+    <div id="upnext"></div>
+    <div id="error"></div>
+    <div class="p-pip"><div class="drag"></div><div class="t" id="pipTitle"></div>
+      <div class="tr">${btn('full', 'maximize2', 'Back to LocalFlix', '', 16)}${btn('close', 'x', 'Close', '', 17)}</div>
+      <div class="c">${btn('back', 'rewind', 'Back', '', 20)}${btn('toggle', 'pause', 'Play or pause', 'id="pipPlay"', 24)}${btn('fwd', 'forward', 'Forward', '', 20)}</div>
+      <div class="line"><i id="pipFill"></i></div></div>`;
+  $('#cover img').onerror = (e) => { e.target.onerror = null; e.target.src = art(post.name); };
+  $('#vol').oninput = (e) => { set('mute', false); set('volume', Number(e.target.value)); syncVolume(); };
+  bindSeek();
+  onWindow({ pip, fullscreen });
+  showUi();
 }
 
-const parseTs = (s) => {
-  const p = s.trim().split(':').map(Number);
-  return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
-};
-
-async function loadSubs(sel, from) {
-  if (P.subAbort) P.subAbort.abort();
-  const ac = new AbortController();
-  P.subAbort = ac;
-  const shift = sel.kind === 'emb' ? from : 0;
-  P.subFrom = shift; P.subTo = shift; P.subDone = false;
-  const url = sel.kind === 'emb'
-    ? mediaUrl('subs', { url: P.item.url, start: from, track: sel.index })
-    : mediaUrl('extsub', { url: sel.url });
-  const seen = new Set(P.cues.map((c) => `${c.s.toFixed(2)}|${c.text}`));
-  try {
-    const res = await fetch(url, { signal: ac.signal });
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    const flush = (final) => {
-      const blocks = buf.split(/\r?\n\r?\n/);
-      buf = final ? '' : blocks.pop();
-      for (const b of blocks) {
-        const lines = b.split(/\r?\n/);
-        const i = lines.findIndex((l) => l.includes('-->'));
-        if (i < 0) continue;
-        const [a, z] = lines[i].split('-->');
-        const text = lines.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').replace(/\{\\[^}]*\}/g, '').trim();
-        if (!text) continue;
-        const c = { s: parseTs(a) + shift, e: parseTs(z.trim().split(/\s+/)[0]) + shift, text };
-        const key = `${c.s.toFixed(2)}|${c.text}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        P.cues.push(c);
-        if (c.e > P.subTo) P.subTo = c.e;
-      }
-    };
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      flush(false);
-    }
-    flush(true);
-    if (P && P.subAbort === ac) { P.subDone = true; P.cues.sort((x, y) => x.s - y.s); }
-  } catch (e) {
-    if (e.name !== 'AbortError') toast('Could not load subtitles', 'err');
-  }
-}
-
-let lastSubText = '';
-function tick() {
+function onWindow(w) {
+  if ('pip' in w) pip = w.pip;
+  if ('fullscreen' in w) fullscreen = w.fullscreen;
+  root.classList.toggle('pip', pip);
+  root.classList.toggle('fullscreen', fullscreen);
   if (!P) return;
-  const t = cur();
-  let text = '';
-  if (P.sub) {
-    const act = [];
-    for (const c of P.cues) if (t >= c.s && t <= c.e) act.push(c.text);
-    text = act.join('\n');
-  }
-  if (text !== lastSubText) {
-    lastSubText = text;
-    $p('#pSubs').innerHTML = text ? `<span>${esc(text)}</span>` : '';
-  }
-  if (P.seekVisual == null || $p('#seek').classList.contains('drag')) drawProgress();
-  updateSpinner($p('video'), performance.now());
-  P.raf = requestAnimationFrame(tick);
+  $('#fs').innerHTML = icon(fullscreen ? 'shrink' : 'expand', 21);
+  if (pip) closePanel();
+  showUi();
 }
 
-/* ---------------- time / UI sync ---------------- */
-function drawProgress(at) {
-  const d = P.duration || 1;
-  const t = at ?? cur();
-  const v = $p('video');
-  $p('#pFill').style.width = `${(t / d) * 100}%`;
-  $p('#pKnob').style.left = `${(t / d) * 100}%`;
-  $p('#pMiniFill').style.width = `${(t / d) * 100}%`;
-  // Cached range = what this stream has prepared so far (player buffer + server read-ahead).
-  const b = v.buffered;
-  const clientEnd = b.length ? P.offset + b.end(b.length - 1) : P.offset;
-  const end = Math.min(d, P.prepDone ? d : Math.max(clientEnd, P.prepared || 0));
-  $p('#pBuf').style.left = `${(P.offset / d) * 100}%`;
-  $p('#pBuf').style.width = `${(Math.max(0, end - P.offset) / d) * 100}%`;
-  $p('#pTime').textContent = `${fmtTime(t)} / ${fmtTime(P.duration)}`;
+function draw() {
+  const d = dur();
+  const t = pos();
+  const at = (x) => `${d ? Math.min(100, (x / d) * 100) : 0}%`;
+  $('#fill').style.width = $('#knob').style.left = $('#pipFill').style.width = at(t);
+  const cached = P.local ? 0 : M['demuxer-cache-time'] || 0;
+  $('#buf').style.width = at(Math.max(cached, 0));
+  $('#time').innerHTML = live() ? `<i class="live"></i>Live · ${fmtTime(t)}` : `${fmtTime(t)} <span>/ ${P.timeLeft ? `-${fmtTime((d - t) / (M.speed || 1))}` : fmtTime(d)}</span>`;
+  const a = Number(M['ab-loop-a']), b = Number(M['ab-loop-b']);
+  const loop = $('#loop');
+  loop.style.left = at(a || 0);
+  loop.style.width = Number.isFinite(a) ? (Number.isFinite(b) ? at(b - a) : '2px') : '0';
+  const speed = (M['cache-speed'] || 0) / 1048576;
+  $('#net').innerHTML = P.local === false && P.ready ? `${icon('zap', 13)} ${speed.toFixed(1)} MB/s${cached > t ? `<i></i>${fmtTime(cached - t)} ahead` : ''}` : '';
 }
 
-function onTime() {
-  if (!P) return;
-  const ct = $p('video').currentTime;
-  if (P.lastStatCT != null) { const d = ct - P.lastStatCT; if (d > 0 && d < 2) P.watchAcc += d; }
-  P.lastStatCT = ct;
-  if (P.watchAcc >= 30) flushWatch();
-  saveProgress();
-  const left = P.duration - cur();
-  const nx = nextItem();
-  if (nx && !P.upnextDismissed && P.duration > 300 && left < 30 && !$p('#pUpnext').innerHTML) {
-    $p('#pUpnext').innerHTML = `<div class="upnext"><small>Next episode</small><b>S${nx.season + 1} E${nx.episode + 1} · ${esc(nx.title)}</b>
-      <div class="acts"><button class="btn btn-primary btn-sm" data-a="next"><i style="animation-duration:10s"></i>${icon('play', 14)} Play now</button>
-      <button class="btn btn-glass btn-sm" data-a="dismiss">Watch credits</button></div></div>`;
-    P.upnextTimer = setTimeout(() => { if (P && !P.upnextDismissed && $p('#pUpnext').innerHTML) playNext(); }, 10000);
-  }
+function drawChapters() {
+  const d = dur();
+  $('#marks').innerHTML = d ? (M['chapter-list'] || []).filter((c) => c.time > 1).map((c) => `<i style="left:${(c.time / d) * 100}%"></i>`).join('') : '';
 }
 
-function onVolume() {
-  const v = $p('video');
-  const vol = v.muted ? 0 : v.volume;
-  $p('#pVol').value = vol;
-  $p('#pVol').style.setProperty('--v', `${vol * 100}%`);
-  $p('#pVolBtn').innerHTML = icon(vol === 0 ? 'mute' : vol < 0.5 ? 'volumeLow' : 'volume', 24);
-  clearTimeout(onVolume.t);
-  onVolume.t = setTimeout(() => { window.cf.store.setPrefs({ volume: v.volume }); S.store.prefs.volume = v.volume; }, 500);
+function syncPlay() {
+  $('#play').innerHTML = icon(M.pause ? 'play' : 'pause', 28);
+  $('#pipPlay').innerHTML = icon(M.pause ? 'play' : 'pause', 24);
 }
-
-function syncPlayIcon() {
-  const v = $p('video');
-  if (v) { $p('#pPlay').innerHTML = icon(v.paused ? 'play' : 'pause', 28); $p('#pMiniPlay').innerHTML = icon(v.paused ? 'play' : 'pause', 24); }
+function syncVolume() {
+  const v = M.mute ? 0 : Math.round(M.volume ?? 100);
+  $('#vol').value = v;
+  $('#vol').style.setProperty('--v', `${v / 2}%`);
+  $('#vol').classList.toggle('boost', v > 100);
+  $('#volPct').textContent = `${v}%`;
+  $('#volBtn').innerHTML = icon(v === 0 ? 'mute' : v < 50 ? 'volumeLow' : 'volume', 23);
+  clearTimeout(syncVolume.t);
+  if (!M.mute && M.volume != null) syncVolume.t = setTimeout(() => savePrefs({ volume: Math.min(1, M.volume / 100) }), 600); // a boost is for this session only
 }
-function syncFsIcon() { const b = $p('#pFs'); if (b) b.innerHTML = icon(document.fullscreenElement ? 'shrink' : 'expand', 24); }
 
 function showUi() {
-  const root = document.getElementById('player');
-  if (!P || P.mini) return;
+  if (!P) return;
   root.classList.add('ui');
   root.classList.remove('idle');
   clearTimeout(P.uiTimer);
   P.uiTimer = setTimeout(() => {
-    const v = $p('video');
-    if (P && v && !v.paused && !P.panel && !$p('#seek').classList.contains('drag')) {
-      root.classList.remove('ui');
-      root.classList.add('idle');
-    }
-  }, 3000);
+    if (!P || M.pause || P.panel || P.drag != null || !P.ready || (!phone && root.querySelector('.p-bottom:hover, .p-top:hover'))) return;
+    hideUi();
+  }, phone ? 4000 : 2600);
 }
 
-function flash(name) {
+function hideUi() { root.classList.remove('ui'); root.classList.add('idle'); }
+
+function flash(name, text = '') {
+  root.querySelectorAll('.flash').forEach((x) => x.remove());
   const el = document.createElement('div');
   el.className = 'flash';
-  el.innerHTML = icon(name, 40);
-  document.getElementById('player').append(el);
-  setTimeout(() => el.remove(), 650);
+  el.innerHTML = `${name ? icon(name, 34) : ''}${text ? `<b>${esc(text)}</b>` : ''}`;
+  root.append(el);
+  setTimeout(() => el.remove(), 750);
 }
 
-function togglePlay() {
-  const v = $p('video');
-  if (v.paused) { v.play().catch(() => {}); flash('play'); } else { v.pause(); flash('pause'); }
+/* ---------------- actions ---------------- */
+function toggle() {
+  if (!P.ready) return;
+  if (P.ended) { P.ended = false; seekTo(0); set('pause', false); return; }
+  set('pause', !M.pause);
+  syncPlay();
+  if (!pip) flash(M.pause ? 'pause' : 'play');
 }
+function seekTo(t) {
+  if (!P.ready) return;
+  t = Math.max(0, dur() ? Math.min(t, dur() - 0.5) : t);
+  P.seekTo = t; P.ended = false; P.lastPos = null;
+  command('seek', t, 'absolute');
+  clearTimeout(P.nextTimer);
+  $('#upnext').innerHTML = '';
+  draw();
+}
+const skip = (dir) => { const s = (prefs.step || 10) * dir; seekTo(pos() + s); if (!pip) flash(dir < 0 ? 'rewind' : 'forward'); };
+function setSpeed(v) { v = Math.min(4, Math.max(0.25, Math.round(v * 100) / 100)); set('speed', v); flash('', `${v}×`); }
+function setVolume(v) { v = Math.min(200, Math.max(0, Math.round(v))); set('mute', false); set('volume', v); syncVolume(); flash(v ? 'volume' : 'mute', `${v}%`); }
+function nudge(name, by, label) { const v = Math.round(((M[name] || 0) + by) * 100) / 100; set(name, v); if (name === 'sub-delay') setSubDelay(v); flash('', `${label} ${v > 0 ? '+' : ''}${v}s`); }
 
-function toggleFs() {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else document.documentElement.requestFullscreen().catch(() => {});
+async function screenshot() {
+  try { const f = await api.screenshot(); if (f) toast(`Saved to Pictures › LocalFlix`); } catch (e) { toast(e.message, 'err'); }
+}
+function loopPoint() {
+  const a = M['ab-loop-a'], b = M['ab-loop-b'];
+  const off = (x) => x == null || x === 'no' || x === false;
+  if (off(a)) { set('ab-loop-a', pos()); toast('Loop start set. Press again at the end.'); }
+  else if (off(b)) { set('ab-loop-b', pos()); toast('Repeating this part'); }
+  else { set('ab-loop-a', 'no'); set('ab-loop-b', 'no'); toast('Loop removed'); }
+  draw();
+}
+function setSleep(v) {
+  clearTimeout(P.sleepTimer);
+  P.sleep = v;
+  if (typeof v === 'number') P.sleepTimer = setTimeout(() => { set('pause', true); toast('Sleep timer: paused'); if (P) P.sleep = null; }, v * 60000);
+}
+async function addSub(from) {
+  try {
+    if (await api.addSubtitle(from)) { toast('Subtitle added'); if (!P.mine.subLang) pickFor({ subLang: 'und' }); }
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 /* ---------------- seek bar ---------------- */
 function bindSeek() {
-  const seek = $p('#seek');
-  const at = (e) => {
-    const r = seek.getBoundingClientRect();
-    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * P.duration;
-  };
-  seek.addEventListener('mousemove', (e) => {
+  const seek = $('#seek');
+  const at = (e) => { const r = seek.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur(); };
+  let timer;
+  let shown = -1;
+  const hover = (e) => {
+    if (!dur()) return;
     const t = at(e);
-    const h = $p('#pHover');
-    h.textContent = fmtTime(t);
-    h.style.left = `${(t / (P.duration || 1)) * 100}%`;
-  });
+    const w = seek.clientWidth;
+    $('#tip').style.left = `${Math.max(70, Math.min(w - 70, (t / dur()) * w))}px`;
+    $('#tipTime').textContent = fmtTime(t);
+    const ch = [...(M['chapter-list'] || [])].reverse().find((c) => c.time <= t);
+    $('#tipChapter').textContent = (ch && ch.title) || '';
+    if (!P.local) return;
+    const slot = Math.round(t / 5) * 5; // nearby positions share a picture
+    if (slot === shown) return;
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const src = await api.preview(Math.min(slot, dur() - 1)).catch(() => '');
+      if (P && src && $('#tipImg')) { shown = slot; $('#tipImg').src = src; $('#tipImg').hidden = false; }
+    }, 90);
+  };
+  seek.addEventListener('pointermove', (e) => { hover(e); if (P.drag != null) { P.drag = at(e); draw(); } });
   seek.addEventListener('pointerdown', (e) => {
-    if (!P.duration) return;
+    if (!dur() || e.button) return;
     seek.setPointerCapture(e.pointerId);
     seek.classList.add('drag');
-    P.seekVisual = at(e);
-    drawProgress(P.seekVisual);
-    const move = (ev) => { P.seekVisual = at(ev); drawProgress(P.seekVisual); };
-    const up = (ev) => {
-      seek.removeEventListener('pointermove', move);
-      seek.removeEventListener('pointerup', up);
-      seek.classList.remove('drag');
-      const t = at(ev);
-      P.seekVisual = null;
-      seekTo(t);
-      showUi();
-    };
-    seek.addEventListener('pointermove', move);
-    seek.addEventListener('pointerup', up);
+    P.drag = at(e);
+    draw();
   });
+  const end = (e) => {
+    if (!P || P.drag == null) return;
+    seek.classList.remove('drag');
+    P.drag = null;
+    seekTo(at(e));
+    showUi();
+  };
+  seek.addEventListener('pointerup', end);
+  seek.addEventListener('pointercancel', end);
 }
 
 /* ---------------- panels ---------------- */
-function openPanel(kind) {
-  const host = $p('#pPanelHost');
-  if (P.panel === kind) { closePanel(); return; }
+const opt = (on, attrs, label, note = '') => `<button class="opt ${on ? 'sel' : ''}" ${attrs}><span class="ck">${on ? icon('check', 16) : ''}</span><span class="l">${esc(label)}</span>${note ? `<small>${esc(note)}</small>` : ''}</button>`;
+const slider = (name, label, min, max, step, value, unit = '') => `<label class="sl"><span>${label}</span><input type="range" data-prop="${name}" min="${min}" max="${max}" step="${step}" value="${value}" style="--v:${((value - min) / (max - min)) * 100}%"><output>${+Number(value).toFixed(2)}${unit}</output></label>`;
+const stepper = (name, label) => `<div class="sl"><span>${label}</span><button class="chip" data-nudge="${name}:-0.1" aria-label="Earlier">−0.1</button><output>${+Number(M[name] || 0).toFixed(2)}s</output><button class="chip" data-nudge="${name}:0.1" aria-label="Later">+0.1</button><button class="chip" data-nudge="${name}:0">Reset</button></div>`;
+const chips = (attr, list, cur) => `<div class="chips">${list.map(([v, l]) => `<button class="chip ${String(v) === String(cur) ? 'active' : ''}" data-${attr}="${esc(v)}">${esc(l)}</button>`).join('')}</div>`;
+const tracks = (type) => (M['track-list'] || []).filter((t) => t.type === type);
+const trackLabel = (t) => [langName(t.lang), t.title].filter(Boolean).join(' · ');
+
+const PANELS = {
+  audio() {
+    const list = tracks('audio');
+    const dev = M['audio-device-list'] || [];
+    return `<div class="col"><h4>Audio track</h4>${list.map((t) => opt(t.selected, `data-aid="${t.id}"`, trackLabel(t), `${(t.codec || '').toUpperCase()} ${t['demux-channel-count'] ? `${t['demux-channel-count']}ch` : ''}`)).join('') || '<p>No audio in this video</p>'}
+      <h4>Sound</h4>
+      ${opt(Boolean(M.af && M.af.length), 'data-t="night"', 'Even out loud and quiet parts')}
+      ${stepper('audio-delay', 'Audio delay')}</div>
+      ${dev.length > 1 ? `<div class="col"><h4>Play through</h4>${dev.map((d) => opt((M['audio-device'] || 'auto') === d.name, `data-device="${esc(d.name)}"`, d.name === 'auto' ? 'System default' : d.description)).join('')}</div>` : ''}`;
+  },
+  subs() {
+    const list = tracks('sub');
+    const second = M['secondary-sid'];
+    return `<div class="col"><h4>Subtitles</h4>
+      ${opt(!M.sid, 'data-sid="no"', 'Off')}
+      ${list.map((t) => opt(M.sid === t.id, `data-sid="${t.id}"`, `${t.external && !t.lang ? t.title || 'External file' : trackLabel(t)}${t.forced ? ' (forced)' : ''}`, t.external ? 'File' : '')).join('')}
+      ${P.external.filter((x) => !list.some((t) => t['external-filename'] === x.url)).map((x) => opt(false, `data-suburl="${esc(x.url)}"`, x.name, 'Server')).join('')}
+      <div class="acts"><button class="btn btn-primary btn-sm" data-a="find">${icon('search', 15)} Search online</button>
+      <button class="btn btn-glass btn-sm" data-a="addSub">${icon('upload', 15)} Add file</button></div>
+      ${phone ? '' : '<p>Or drop an .srt, .ass or .vtt file on the video.</p>'}
+      ${list.length > 1 ? `<h4>Second line</h4>${chips('sid2', [['no', 'Off'], ...list.filter((t) => t.id !== M.sid).map((t) => [t.id, t.title || langName(t.lang)])], second || 'no')}` : ''}</div>
+      <div class="col"><h4>Style</h4>
+      ${slider('sub-scale', 'Size', 0.5, 2.5, 0.05, M['sub-scale'] ?? 1, '×')}
+      ${slider('sub-pos', 'Position', 50, 110, 1, M['sub-pos'] ?? 96, '%')}
+      <h4>Colour</h4>${chips('color', SUB_COLORS, prefs.subColor || '#FFFFFF')}
+      ${opt(prefs.subBox, 'data-t="subBox"', 'Dark box behind text')}
+      <h4>Timing</h4>${stepper('sub-delay', 'Delay')}
+      <div class="sl"><span>Sync by line</span><button class="chip" data-line="-1">Previous line now</button><button class="chip" data-line="1">Next line now</button></div>
+      <p>Press when you hear a line, to move all subtitles to it.</p></div>`;
+  },
+  video() {
+    const v = M['video-params'] || {};
+    const aspect = ASPECTS.find(([a]) => a !== '-1' && Math.abs(Number(M['video-aspect-override']) - a.split(':')[0] / a.split(':')[1]) < 0.01);
+    const loops = Number.isFinite(Number(M['ab-loop-a'] ?? NaN)) && M['ab-loop-a'] !== false;
+    const ch = M['chapter-list'] || [];
+    return `<div class="col"><h4>Picture</h4>
+      <div class="sl"><span>Shape</span>${chips('aspect', ASPECTS, aspect ? aspect[0] : '-1')}</div>
+      <div class="sl"><span>Rotate</span>${chips('rotate', [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']], M['video-rotate'] || 0)}</div>
+      ${opt((M.panscan || 0) > 0, 'data-t="fill"', 'Fill the screen (crop black bars)')}
+      ${opt(M.deinterlace, 'data-t="deinterlace"', 'Deinterlace')}
+      ${['brightness', 'contrast', 'saturation', 'gamma'].map((n) => slider(n, n[0].toUpperCase() + n.slice(1), -50, 50, 1, M[n] || 0)).join('')}
+      <button class="btn btn-glass btn-sm add" data-a="resetPicture">Reset picture</button></div>
+      <div class="col"><h4>Tools</h4>
+      <button class="opt" data-a="shot"><span class="ck">${icon('camera', 16)}</span><span class="l">Take a screenshot</span><small>S</small></button>
+      <button class="opt" data-a="frameBack"><span class="ck">${icon('stepB', 16)}</span><span class="l">Previous frame</span><small>,</small></button>
+      <button class="opt" data-a="frame"><span class="ck">${icon('stepF', 16)}</span><span class="l">Next frame</span><small>.</small></button>
+      <button class="opt ${loops ? 'sel' : ''}" data-a="ab"><span class="ck">${icon('repeat', 16)}</span><span class="l">Repeat a part (A–B)</span><small>R</small></button>
+      ${opt(Boolean(M['loop-file']), 'data-t="loop"', 'Repeat the whole video')}
+      <h4>Sleep timer</h4>${chips('sleep', [['', 'Off'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], ['end', 'After this']], P.sleep || '')}
+      ${ch.length > 1 ? `<h4>Chapters</h4><div class="scroll">${ch.map((c, i) => opt(M.chapter === i, `data-chapter="${i}"`, c.title || `Chapter ${i + 1}`, fmtTime(c.time))).join('')}</div>` : ''}
+      <h4>Video info</h4><dl>
+        <dt>Video</dt><dd>${esc([v.w ? `${v.w}×${v.h}` : '', M['container-fps'] ? `${(+M['container-fps']).toFixed(2)} fps` : '', M['video-codec'] || ''].filter(Boolean).join(' · ') || '—')}</dd>
+        <dt>Audio</dt><dd>${esc(M['audio-codec-name'] || '—')}</dd>
+        <dt>Decoder</dt><dd>${M['hwdec-current'] && M['hwdec-current'] !== 'no' ? `Graphics card (${esc(M['hwdec-current'])})` : 'Processor'}</dd>
+        <dt>Dropped</dt><dd>${M['frame-drop-count'] || 0} frames</dd></dl></div>`;
+  },
+  find() {
+    const f = P.find;
+    const langs = SUB_LANGS.map(([v, l]) => `<option value="${v}" ${v === f.lang ? 'selected' : ''}>${l}</option>`).join('');
+    const row = (x) => `<button class="opt found ${f.used.has(x.id) ? 'sel' : ''}" data-sub="${esc(x.id)}" ${f.busy ? 'disabled' : ''} title="${esc(x.name)}"><span class="ck">${f.busy === x.id ? '<i class="spinner"></i>' : icon(f.used.has(x.id) ? 'check' : 'download', 16)}</span>
+      <span class="l">${esc(x.name)}</span>${x.exact ? '<em class="good">Exact match</em>' : ''}${x.hi ? '<em title="For the hard of hearing">SDH</em>' : ''}${x.forced ? '<em>Forced</em>' : ''}${x.ai ? '<em>AI</em>' : ''}<small>${esc(langName(x.lang))}${x.downloads ? ` · ${x.downloads.toLocaleString()} downloads` : ''}</small></button>`;
+    const body = f.none ? `<div class="p-none"><b>Connect a subtitle service first</b><p>Add your OpenSubtitles or SubDL key in Settings. Every service you connect is searched at the same time.</p><button class="btn btn-primary btn-sm" data-a="settings">Open Settings</button></div>`
+      : f.loading ? '<div class="p-none"><div class="spinner"></div><p>Searching…</p></div>'
+        : f.error ? `<div class="p-none"><p>${esc(f.error)}</p></div>`
+          : f.groups.map((g) => `<section><h4>${esc(g.name)} <span>${g.error ? '' : g.items.length}</span></h4>${g.error ? `<p class="bad">${esc(g.error)}</p>` : g.items.length ? g.items.map(row).join('') : '<p>Nothing found here. Try a shorter title or another language.</p>'}</section>`).join('');
+    return `<div class="col find"><form class="find-bar"><button type="button" class="pbtn" data-a="subs" aria-label="Back to subtitles">${icon('back', 18)}</button>
+      <input type="search" id="findText" value="${esc(f.text)}" aria-label="Title" spellcheck="false" autocomplete="off"><select id="findLang" aria-label="Language">${langs}</select>
+      <button class="btn btn-primary btn-sm">${icon('search', 15)} Search</button></form><div class="found-list">${body}</div></div>`;
+  },
+  speed() {
+    return `<div class="col narrow"><h4>Speed</h4>${SPEEDS.map((r) => opt(Math.abs((M.speed || 1) - r) < 0.001, `data-rate="${r}"`, r === 1 ? 'Normal' : `${r}×`)).join('')}</div>`;
+  },
+  eps() {
+    let last = null;
+    return `<div class="col eps">${P.items.map((x, i) => {
+      const h = history[histKey(P.post.id, x)];
+      const head = x.seasonName && x.seasonName !== last ? `<h4>${esc(x.seasonName)}</h4>` : '';
+      last = x.seasonName;
+      const pct = h && h.duration ? (h.completed ? 100 : (h.position / h.duration) * 100) : 0;
+      return `${head}<button class="opt ${x === P.item ? 'sel' : ''}" data-item="${i}">${P.post.type === 'series' ? `<b>${x.episode + 1}</b>` : ''}<span class="l">${esc(x.title)}</span>${pct ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ''}</button>`;
+    }).join('')}</div>`;
+  },
+};
+
+function openPanel(kind, refresh = false) {
+  if (!refresh && P.panel === kind) { closePanel(); return; }
+  const old = $('#panel .p-panel');
+  const top = refresh && old ? [...old.querySelectorAll('.col, .found-list')].map((c) => c.scrollTop) : [];
   P.panel = kind;
-  const ck = (on) => `<span class="ck">${on ? icon('check', 18) : ''}</span>`;
-  if (kind === 'tracks') {
-    const a = P.info ? P.info.audio : [];
-    const s = P.info ? P.info.subs : [];
-    const sub = P.sub;
-    host.innerHTML = `<div class="p-panel">
-      <div class="col"><h4>Audio</h4>
-        ${a.length ? a.map((t) => `<button class="opt ${t.index === P.audio ? 'sel' : ''}" data-audio="${t.index}">${ck(t.index === P.audio)}${esc(langName(t.lang))}${t.title ? ` · ${esc(t.title)}` : ''}<small>${esc((t.codec || '').toUpperCase())} ${t.channels}ch</small></button>`).join('') : '<div class="opt" disabled>No audio tracks</div>'}
-      </div>
-      <div class="col"><h4>Subtitles</h4>
-        <button class="opt ${!sub ? 'sel' : ''}" data-sub="off">${ck(!sub)}Off</button>
-        ${s.map((t) => `<button class="opt ${sub && sub.kind === 'emb' && sub.index === t.index ? 'sel' : ''}" data-sub="emb:${t.index}" ${t.supported ? '' : 'disabled title="Image-based subtitles are not supported"'}>${ck(sub && sub.kind === 'emb' && sub.index === t.index)}${esc(langName(t.lang))}${t.title ? ` · ${esc(t.title)}` : ''}${t.forced ? ' (Forced)' : ''}<small>${t.supported ? '' : 'PGS'}</small></button>`).join('')}
-        ${P.external.map((x, i) => `<button class="opt ${sub && sub.kind === 'ext' && sub.url === x.url ? 'sel' : ''}" data-sub="ext:${i}">${ck(sub && sub.kind === 'ext' && sub.url === x.url)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px">${esc(x.name)}</span><small>File</small></button>`).join('')}
-        <div class="sizes">${['sm', 'md', 'lg'].map((z) => `<button class="chip ${P.subSize === z ? 'active' : ''}" data-size="${z}">${{ sm: 'Small', md: 'Medium', lg: 'Large' }[z]}</button>`).join('')}</div>
-      </div></div>`;
-  } else if (kind === 'speed') {
-    host.innerHTML = `<div class="p-panel" style="min-width:200px"><div class="col"><h4>Speed</h4>
-      ${SPEEDS.map((r) => `<button class="opt ${r === P.rate ? 'sel' : ''}" data-rate="${r}">${ck(r === P.rate)}${r === 1 ? 'Normal' : `${r}×`}</button>`).join('')}</div></div>`;
-  } else if (kind === 'eps') {
-    const items = P.list.filter((x) => x.season === P.item.season);
-    host.innerHTML = `<div class="p-panel eps"><h4 style="margin:6px 12px">${esc(P.item.seasonName)}</h4>
-      ${items.map((x) => {
-        const h = S.store.history[histKey(P.post.id, x)];
-        const on = x.episode === P.item.episode;
-        return `<button class="opt ${on ? 'sel' : ''}" data-epi="${x.season}:${x.episode}">${ck(on)}<b style="width:34px">E${x.episode + 1}</b><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.title)}</span>${h && h.duration ? `<div class="bar"><i style="width:${h.completed ? 100 : (h.position / h.duration) * 100}%"></i></div>` : ''}</button>`;
-      }).join('')}</div>`;
-    const sel = host.querySelector('.opt.sel');
-    if (sel) sel.scrollIntoView({ block: 'center' });
-  }
+  $('#panel').innerHTML = `<div class="p-panel ${refresh ? 'still' : ''}">${PANELS[kind]()}</div>`;
+  if (refresh) $('#panel').querySelectorAll('.col, .found-list').forEach((c, i) => { c.scrollTop = top[i] || 0; });
+  else { const sel = $('#panel .eps .sel'); if (sel) sel.scrollIntoView({ block: 'center' }); }
+  root.querySelectorAll('.p-row .pbtn').forEach((b) => b.classList.toggle('open', b.dataset.a === (kind === 'find' ? 'subs' : kind)));
+  if (!refresh) showUi();
+}
+function closePanel() {
+  if (!P || !P.panel) return;
+  P.panel = null;
+  $('#panel').innerHTML = '';
+  root.querySelectorAll('.pbtn.open').forEach((b) => b.classList.remove('open'));
   showUi();
 }
 
-function closePanel() {
-  if (!P) return;
-  P.panel = null;
-  $p('#pPanelHost').innerHTML = '';
+/* ---------------- online subtitle search ---------------- */
+function searchName() {
+  const { post, item } = P;
+  if (post.ftp) return item.title;
+  return post.type === 'series' ? `${post.name} S${String(item.season + 1).padStart(2, '0')}E${String(item.episode + 1).padStart(2, '0')}` : post.name;
 }
+const searchFacts = () => {
+  const { post, item } = P;
+  const ep = post.type === 'series';
+  return post.ftp ? { text: item.title } : { title: post.name, year: post.year, imdb: post.imdb, season: ep ? item.season + 1 : null, episode: ep ? item.episode + 1 : null };
+};
+async function findSubs() {
+  if (!P.find) P.find = { text: searchName(), lang: prefs.subSearchLang ?? 'en', groups: [], used: new Set() };
+  const f = P.find;
+  const run = (f.run = (f.run || 0) + 1);
+  const mine = () => P && P.find === f && f.run === run;
+  const show = () => { if (mine() && P.panel === 'find') openPanel('find', true); };
+  Object.assign(f, { loading: true, error: '', none: false });
+  if (P.panel === 'find') show(); else openPanel('find');
+  try {
+    if (!(await window.lf.apps.list()).some((s) => s.group === 'subtitles' && s.enabled)) { f.none = true; return; }
+    // An unchanged title searches by what is known about this video; a typed one is taken as written.
+    const groups = await window.lf.subs.search({ ...(f.text === searchName() ? searchFacts() : { text: f.text }), lang: f.lang });
+    if (mine()) { f.groups = groups; f.used.clear(); }
+  } catch (e) { if (mine()) f.error = e.message; } finally { if (mine()) { f.loading = false; show(); } }
+}
+async function useSub(id) {
+  const f = P.find;
+  f.busy = id;
+  try {
+    const r = await window.lf.subs.use(id);
+    f.used.add(id);
+    if (P && P.find === f) pickFor({ subLang: (r.lang || 'und').slice(0, 2) });
+    toast(r.left != null ? `Subtitle on. ${r.left} OpenSubtitles downloads left today.` : 'Subtitle on');
+  } catch (e) { toast(e.message, 'err'); }
+  f.busy = null;
+  if (P && P.find === f && P.panel === 'find') openPanel('find', true);
+}
+
+const TOGGLES = {
+  night: () => set('af', M.af && M.af.length ? '' : NIGHT_AF),
+  subBox: () => { savePrefs({ subBox: !prefs.subBox }); set('sub-border-style', prefs.subBox ? 'background-box' : 'outline-and-shadow'); },
+  fill: () => set('panscan', M.panscan > 0 ? 0 : 1),
+  deinterlace: () => set('deinterlace', !M.deinterlace),
+  loop: () => set('loop-file', M['loop-file'] ? 'no' : 'inf'),
+};
 
 /* ---------------- input ---------------- */
-function onClick(e) {
-  if (P && P.mini) { // mini player: its own three buttons, anything else expands
-    const m = e.target.closest('[data-m]');
-    const act = m && m.dataset.m;
-    if (act === 'close') closePlayer();
-    else if (act === 'toggle') { const v = $p('video'); if (v.paused) v.play().catch(() => {}); else v.pause(); }
-    else expand();
-    return;
-  }
-  const t = e.target;
-  const a = t.closest('[data-a]');
-  const act = a && a.dataset.a;
-  if (t.closest('[data-audio]')) {
-    const idx = Number(t.closest('[data-audio]').dataset.audio);
-    if (idx !== P.audio) {
-      P.audio = idx;
-      const tr = P.info.audio.find((x) => x.index === idx);
-      if (tr && tr.lang) { window.cf.store.setPrefs({ audioLang: tr.lang }); S.store.prefs.audioLang = tr.lang; }
-      startStream(cur());
-      toast(`Audio: ${langName(tr && tr.lang)}`);
-    }
-    return closePanel();
-  }
-  const sb = t.closest('[data-sub]');
-  if (sb) {
-    const v = sb.dataset.sub;
-    if (v === 'off') selectSub(null);
-    else if (v.startsWith('emb:')) { const tr = P.info.subs[Number(v.slice(4))]; selectSub({ kind: 'emb', index: tr.index, lang: tr.lang || 'und' }); }
-    else { const x = P.external[Number(v.slice(4))]; selectSub({ kind: 'ext', url: x.url, lang: 'ext' }); }
-    return closePanel();
-  }
-  const sz = t.closest('[data-size]');
-  if (sz) {
-    P.subSize = sz.dataset.size;
-    $p('#pSubs').className = `p-subs ${P.subSize}`;
-    window.cf.store.setPrefs({ subSize: P.subSize });
-    S.store.prefs.subSize = P.subSize;
-    P.panel = null; return openPanel('tracks');
-  }
-  const rt = t.closest('[data-rate]');
-  if (rt) { P.rate = Number(rt.dataset.rate); $p('video').playbackRate = P.rate; $p('video').defaultPlaybackRate = P.rate; return closePanel(); }
-  const ep = t.closest('[data-epi]');
-  if (ep) {
-    const [s, n] = ep.dataset.epi.split(':').map(Number);
-    const item = P.list.find((x) => x.season === s && x.episode === n);
-    closePanel();
-    if (item && n !== P.item.episode) {
-      saveProgress(true);
-      const h = S.store.history[histKey(P.post.id, item)];
-      loadItem(item, h && !h.completed ? h.position : 0);
-    }
-    return;
-  }
-  if (!act) return;
-  const v = $p('video');
-  switch (act) {
-    case 'close': closePlayer(); break;
-    case 'mini': minimize(); break;
-    case 'surface': if (P.panel) closePanel(); else togglePlay(); break;
-    case 'toggle': togglePlay(); break;
-    case 'back10': seekTo(cur() - 10); break;
-    case 'fwd10': seekTo(cur() + 10); break;
-    case 'mute': v.muted = !v.muted; if (!v.muted && v.volume === 0) v.volume = 0.5; break;
-    case 'next': clearTimeout(P.upnextTimer); playNext(); break;
-    case 'dismiss': P.upnextDismissed = true; clearTimeout(P.upnextTimer); $p('#pUpnext').innerHTML = ''; break;
-    case 'tracks': case 'speed': case 'eps': openPanel(act); break;
-    case 'fs': toggleFs(); break;
-    case 'retry': $p('#pErr').innerHTML = ''; loadItem(P.item, cur()); break;
-  }
-}
+const ACTIONS = {
+  surface: () => { if (P.panel) closePanel(); else if (!phone) toggle(); else if (root.classList.contains('ui') && P.ready) hideUi(); else showUi(); },
+  toggle, prev: playPrev, next: () => { clearTimeout(P.nextTimer); playNext(); },
+  back: () => skip(-1), fwd: () => skip(1),
+  mute: () => { set('mute', !M.mute); syncVolume(); },
+  timeMode: () => { P.timeLeft = !P.timeLeft; draw(); },
+  speed: () => openPanel('speed'), eps: () => openPanel('eps'), audio: () => openPanel('audio'), subs: () => openPanel('subs'), video: () => openPanel('video'),
+  pip: () => api.window('pip'), full: () => api.window('full'), fs: () => api.window('fullscreen'),
+  minimize: () => api.window('minimize'), maximize: () => api.window('maximize'), close: () => api.close(),
+  retry: () => loadItem(P.item, P.wantStart),
+  stay: () => { P.noNext = true; clearTimeout(P.nextTimer); $('#upnext').innerHTML = ''; },
+  find: () => { if (P.find && P.find.groups.length) openPanel('find'); else findSubs(); }, settings: () => window.lf.openSettings(),
+  addSub: () => addSub(), shot: screenshot, ab: () => { loopPoint(); openPanel('video', true); },
+  frame: () => command('frame-step'), frameBack: () => command('frame-back-step'),
+  resetPicture: () => { for (const n of ['brightness', 'contrast', 'saturation', 'gamma', 'panscan', 'video-rotate']) set(n, 0); set('video-aspect-override', '-1'); set('deinterlace', false); openPanel('video', true); },
+};
 
-function onKey(e) {
-  if (!P || P.mini) return;
-  if (e.target.closest && e.target.closest('input, textarea')) return;
-  const v = $p('video');
-  const k = e.key;
-  const handled = () => { e.preventDefault(); e.stopPropagation(); showUi(); };
-  if (k === ' ' || k === 'k') { handled(); togglePlay(); }
-  else if (k === 'ArrowLeft' || k === 'j') { handled(); seekTo(cur() - 10); flash('rewind'); }
-  else if (k === 'ArrowRight' || k === 'l') { handled(); seekTo(cur() + 10); flash('forward'); }
-  else if (k === 'ArrowUp') { handled(); v.muted = false; v.volume = Math.min(1, v.volume + 0.05); }
-  else if (k === 'ArrowDown') { handled(); v.volume = Math.max(0, v.volume - 0.05); }
-  else if (k === 'm') { handled(); v.muted = !v.muted; }
-  else if (k === 'f') { handled(); toggleFs(); }
-  else if (k === 'n' && nextItem()) { handled(); playNext(); }
-  else if (k === 'c') { handled(); openPanel('tracks'); }
-  else if (k === 'i') { handled(); minimize(); }
-  else if (k === 'Escape') {
-    handled();
-    if (P.panel) closePanel();
-    else if (document.fullscreenElement) document.exitFullscreen();
-    else closePlayer();
+const PICKS = {
+  aid: (v) => { const t = tracks('audio').find((x) => x.id === Number(v)); set('aid', Number(v)); if (t && t.lang) pickFor({ audioLang: t.lang }); },
+  sid: (v) => { const t = tracks('sub').find((x) => x.id === Number(v)); set('sid', v === 'no' ? 'no' : Number(v)); M.sid = v === 'no' ? false : Number(v); pickFor({ subLang: t ? t.lang || 'und' : null }); },
+  sid2: (v) => set('secondary-sid', v === 'no' ? 'no' : Number(v)),
+  sub: (v) => { useSub(v); },
+  suburl: (v) => addSub(v),
+  device: (v) => set('audio-device', v),
+  color: (v) => { savePrefs({ subColor: v }); set('sub-color', v); },
+  aspect: (v) => set('video-aspect-override', v),
+  rotate: (v) => set('video-rotate', Number(v)),
+  chapter: (v) => set('chapter', Number(v)),
+  sleep: (v) => setSleep(v === 'end' ? v : Number(v) || null),
+  t: (v) => TOGGLES[v](),
+  nudge: (v) => { const [name, by] = v.split(':'); const to = Number(by) ? Math.round(((M[name] || 0) + Number(by)) * 100) / 100 : 0; set(name, to); if (name === 'sub-delay') setSubDelay(to); },
+  line: (v) => { command('sub-step', Number(v)).then(() => setTimeout(() => { if (P) setSubDelay(M['sub-delay'] || 0); }, 300)); },
+};
+
+if (phone) phone.bind({ back: () => { if (!P) return false; if (P.panel) closePanel(); else api.close(); return true; } });
+
+let clickTimer;
+root.addEventListener('click', (e) => {
+  if (!P) return;
+  const a = e.target.closest('[data-a]');
+  if (a) {
+    const act = a.dataset.a;
+    if (act === 'surface') { // wait a moment: a double click means full screen, not pause
+      clearTimeout(clickTimer);
+      if (e.detail === 1) clickTimer = setTimeout(() => P && ACTIONS.surface(), 210);
+    } else ACTIONS[act]();
+    if (e.detail) a.blur();
+    return;
   }
-}
+  const rate = e.target.closest('[data-rate]');
+  if (rate) { setSpeed(Number(rate.dataset.rate)); closePanel(); return; }
+  const it = e.target.closest('[data-item]');
+  if (it) { const x = P.items[Number(it.dataset.item)]; if (x !== P.item) playItem(x); else closePanel(); return; }
+  for (const k of Object.keys(PICKS)) {
+    const el = e.target.closest(`[data-${k}]`);
+    if (el) { PICKS[k](el.dataset[k]); if (P && P.panel) openPanel(P.panel, true); return; }
+  }
+});
+root.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!P || !P.find) return;
+  P.find.text = $('#findText').value.trim() || searchName();
+  P.find.lang = $('#findLang').value;
+  savePrefs({ subSearchLang: P.find.lang });
+  findSubs();
+});
+root.addEventListener('dblclick', (e) => {
+  if (!P || !e.target.closest('.p-surface')) return;
+  if (phone) { const x = e.clientX / innerWidth; if (x < 0.35) skip(-1); else if (x > 0.65) skip(1); else toggle(); return; }
+  api.window(pip ? 'full' : 'fullscreen');
+});
+root.addEventListener('mousemove', (e) => { if (!phone && (e.movementX || e.movementY)) showUi(); });
+root.addEventListener('mouseleave', () => { if (P && pip) root.classList.remove('ui'); });
+root.addEventListener('wheel', (e) => { if (P && !e.target.closest('.p-panel')) setVolume((M.volume ?? 100) + (e.deltaY < 0 ? 5 : -5)); }, { passive: true });
+root.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-prop]');
+  if (!el) return;
+  const v = Number(el.value);
+  P.sliding = true;
+  set(el.dataset.prop, v);
+  el.style.setProperty('--v', `${((v - el.min) / (el.max - el.min)) * 100}%`);
+  el.nextElementSibling.textContent = `${+v.toFixed(2)}${{ 'sub-scale': '×', 'sub-pos': '%' }[el.dataset.prop] || ''}`;
+});
+root.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-prop]');
+  if (!el) return;
+  P.sliding = false;
+  const key = { 'sub-scale': 'subScale', 'sub-pos': 'subPos' }[el.dataset.prop];
+  if (key) savePrefs({ [key]: Number(el.value) });
+});
+
+// Drop a subtitle on the video to use it.
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (P && f) addSub(window.lf.pathOf(f));
+});
+
+const KEYS = {
+  ' ': toggle, k: toggle, arrowleft: () => skip(-1), j: () => skip(-1), arrowright: () => skip(1), l: () => skip(1),
+  arrowup: () => setVolume((M.volume ?? 100) + 5), arrowdown: () => setVolume((M.volume ?? 100) - 5), m: ACTIONS.mute, f: ACTIONS.fs,
+  n: ACTIONS.next, p: playPrev, e: ACTIONS.eps, a: ACTIONS.audio, c: ACTIONS.subs, v: ACTIONS.video, i: () => api.window(pip ? 'full' : 'pip'),
+  s: screenshot, r: loopPoint, ',': ACTIONS.frameBack, '.': ACTIONS.frame,
+  '[': () => setSpeed((M.speed || 1) - 0.25), ']': () => setSpeed((M.speed || 1) + 0.25), backspace: () => setSpeed(1),
+  z: () => nudge('sub-delay', -0.1, 'Subtitles'), x: () => nudge('sub-delay', 0.1, 'Subtitles'),
+  home: () => seekTo(0), pageup: () => jumpChapter(1), pagedown: () => jumpChapter(-1),
+  escape: () => { if (P.panel) closePanel(); else if (fullscreen) api.window('fullscreen'); else if (pip) api.window('full'); else api.close(); },
+};
+function jumpChapter(by) { const n = (M['chapter-list'] || []).length; if (n) set('chapter', Math.max(0, Math.min(n - 1, (M.chapter || 0) + by))); }
+
+document.addEventListener('keydown', (e) => {
+  if (!P || e.ctrlKey || e.altKey || e.metaKey) return;
+  const k = e.key.toLowerCase();
+  if (e.target.closest('.find-bar input, .find-bar select')) { if (k === 'escape') closePanel(); return; }
+  if (e.target.closest('input[type=range]') && k.startsWith('arrow')) return;
+  if (k === ' ' && e.target.closest('button')) return; // Space on a focused button presses it
+  if (/^[0-9]$/.test(k)) { if (dur()) seekTo((dur() * Number(k)) / 10); }
+  else if (KEYS[k]) KEYS[k]();
+  else if (k === 'mediaplaypause') toggle();
+  else return;
+  e.preventDefault();
+  showUi();
+});

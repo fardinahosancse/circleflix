@@ -1,7 +1,7 @@
-// FTP Library: browse the CircleFTP index servers ("Direct Link" menu) like a streaming catalog.
+// Folders: browse the provider's file servers like a streaming catalog.
 import { icon } from './icons.js';
-import { S, esc, img, art, histKey, setCleanup, playPost } from './app.js';
-import { openPlayer } from './player.js';
+import { esc, art, histKey } from './util.js';
+import { S, img, setCleanup, playPost, openPlayer, lastFor } from './app.js';
 import { dlBtn, downloadMany } from './extras.js';
 
 const VIDEO_EXT = /\.(mkv|mp4|avi|m4v|webm|mov|ts|wmv|flv)$/i;
@@ -22,7 +22,7 @@ const fmtSize = (b) => (b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : 
 const hue = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 
 async function roots() {
-  if (!S.ftpRoots) S.ftpRoots = await window.cf.ftpRoots();
+  if (!S.ftpRoots) S.ftpRoots = await window.lf.ftpRoots();
   return S.ftpRoots;
 }
 
@@ -36,7 +36,7 @@ function epLabel(name) {
 /* ---------- pseudo post (lets the player + history treat a folder like a catalog title) ---------- */
 export async function loadFtpPost(url) {
   const [items, clean, poster] = await Promise.all([
-    window.cf.ftpList(url), window.cf.ftpClean(showName(url)), window.cf.ftpPoster(showName(url)).catch(() => null),
+    window.lf.ftpList(url), window.lf.ftpClean(showName(url)), window.lf.ftpPoster(showName(url)).catch(() => null),
   ]);
   return buildPost(url, items, clean, poster);
 }
@@ -57,27 +57,29 @@ function buildPost(url, items, clean, poster) {
 
 /* ---------- roots ---------- */
 export async function ftpRootsView(view) {
-  const groups = await roots();
   view.innerHTML = `<div class="page">
-    <div class="page-title"><h1>FTP Library</h1><span class="count">Browse every CircleFTP server folder directly</span></div>
-    ${groups.map((g) => `<section class="srv-group">
-      <h2>${icon(GROUP_ICON[g.name.toLowerCase()] || 'folder', 20)} ${esc(g.name)} <span>${g.items.length}</span></h2>
+    <div class="page-title"><h1>Folders</h1><span class="count">Every folder on the ${esc(S.prov.name)} servers</span></div>
+    ${await rootsHtml()}
+  </div>`;
+}
+export async function rootsHtml() {
+  return `${(await roots()).map((g) => `<section class="srv-group">
+      <h2>${icon(g.icon || GROUP_ICON[g.name.toLowerCase()] || 'folder', 20)} ${esc(g.name)} <span>${g.items.length}</span></h2>
       <div class="srv-grid">${g.items.map((it) => {
         const u = new URL(it.url);
         return `<a class="srv" href="${href(it.url)}">
-          <span class="srv-ic" style="--h:${hue(it.name)}">${icon(GROUP_ICON[g.name.toLowerCase()] || 'folder', 22)}</span>
-          <span class="srv-t"><b>${esc(it.name)}</b><small>${icon('server', 12)} ${esc(u.hostname.split('.')[0])} · ${esc(decodeURIComponent(u.pathname))}</small></span>
+          <span class="srv-ic" style="--h:${hue(it.name)}">${icon(g.icon || GROUP_ICON[g.name.toLowerCase()] || 'folder', 22)}</span>
+          <span class="srv-t"><b>${esc(it.name)}</b><small>${icon('server', 12)} ${esc(/^[\d.]+$/.test(u.hostname) ? u.host : u.hostname.split('.')[0])} · ${esc(decodeURIComponent(u.pathname))}</small></span>
           ${icon('chevR', 18)}
         </a>`;
       }).join('')}</div>
-    </section>`).join('')}
-  </div>`;
+    </section>`).join('')}`;
 }
 
 /* ---------- folder ---------- */
 export async function ftpFolderView(view, url) {
   view.innerHTML = `<div class="center-load"><div class="spinner"></div></div>`;
-  const [items, groups] = await Promise.all([window.cf.ftpList(url), roots()]);
+  const [items, groups] = await Promise.all([window.lf.ftpList(url), roots()]);
   const allRoots = groups.flatMap((g) => g.items);
   const root = allRoots.filter((r) => url.startsWith(r.url)).sort((a, b) => b.url.length - a.url.length)[0];
   const folderName = root && root.url === url ? root.name : lastSeg(url);
@@ -86,7 +88,7 @@ export async function ftpFolderView(view, url) {
   const videos = items.filter((i) => i.kind === 'file' && VIDEO_EXT.test(i.name));
 
   // breadcrumbs
-  const crumbs = [`<a href="#/ftp">${icon('library', 14)} Library</a>`];
+  const crumbs = [`<a href="#/ftp">${icon('server', 14)} Folders</a>`];
   if (root) {
     crumbs.push(`<a href="${href(root.url)}">${esc(root.name)}</a>`);
     const segs = url.slice(root.url.length).split('/').filter(Boolean);
@@ -96,18 +98,18 @@ export async function ftpFolderView(view, url) {
 
   let html = '';
   if (videos.length) {
-    const clean = await window.cf.ftpClean(titleName);
+    const clean = await window.lf.ftpClean(titleName);
     const post = buildPost(url, items, clean, null);
     const totalSize = videos.reduce((s, v) => s + v.size, 0);
     html += `<div class="detail">
-      <div class="detail-bg"><img id="fBg" src="${art(post.name)}" alt=""></div>
+      <div class="detail-bg"><img id="fBg" data-t="${esc(post.name)}" src="${art(post.name)}" alt=""></div>
       <div class="detail-top" style="padding-top:calc(var(--top) + 20px)">
-        <div class="detail-poster"><img id="fPoster" src="${art(post.name)}" alt=""></div>
+        <div class="detail-poster"><img id="fPoster" data-t="${esc(post.name)}" src="${art(post.name)}" alt=""></div>
         <div class="detail-info">
           ${crumbHtml}
           <h1 class="hero-title" id="fTitle">${esc(post.name)}</h1>
           <div class="meta">${[post.year, videos.length > 1 ? `${videos.length} episodes` : 'Movie', fmtSize(totalSize)].filter(Boolean).map(esc).join('<span class="dot"></span>')}
-            ${post.quality ? `<span class="chip">${esc(post.quality)}</span>` : ''}<span class="chip accent">${icon('server', 12)} Direct FTP</span></div>
+            ${post.quality ? `<span class="chip">${esc(post.quality)}</span>` : ''}<span class="chip accent">${icon('server', 12)} Direct file</span></div>
           ${titleName !== folderName ? `<div class="chips"><span class="chip accent">${icon('layers', 13)} ${esc(folderName)}</span></div>` : ''}
           <p class="hero-desc" id="fDesc" style="margin-top:18px">${esc(titleName)}</p>
           <div class="hero-actions"><button class="btn btn-primary" id="fPlay">${icon('play', 18)} Play</button>
@@ -152,9 +154,9 @@ export async function ftpFolderView(view, url) {
       const h = S.store.history[histKey(current.id, item)];
       openPlayer(current, item, h && !h.completed ? h.position : 0);
     };
-    const last = Object.values(S.store.history).filter((h) => h.postId === post.id).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const last = lastFor(post.id);
     if (last && !last.completed) view.querySelector('#fPlay').innerHTML = `${icon('play', 18)} Resume${videos.length > 1 ? ` ${esc(epLabel(videos[last.episode] ? videos[last.episode].name : '').tag || `#${last.episode + 1}`)}` : ''}`;
-    window.cf.ftpPoster(titleName).then((p) => {
+    window.lf.ftpPoster(titleName).then((p) => {
       if (!p || !view.querySelector('#fPoster')) return;
       current = buildPost(url, items, clean, p);
       view.querySelector('#fPoster').src = img(p.image || p.imageSm);
@@ -197,7 +199,7 @@ function renderFolders(host, folders, withTools) {
       const { el, f } = queue.shift();
       if (!el.isConnected) continue;
       active++;
-      window.cf.ftpPoster(f.name).then((p) => {
+      window.lf.ftpPoster(f.name).then((p) => {
         if (p && el.isConnected) {
           const im = el.querySelector('img');
           im.src = img(p.imageSm || p.image);

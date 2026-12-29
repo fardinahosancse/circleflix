@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="52 77 1076 224" width="1076" height="224">
+  <defs>
+    <g id="w">
+      <path d="M 60 85 H 120 V 225 H 200 V 280 H 60 Z" />
+      <path fill-rule="evenodd" d="M 192 108 H 292 V 256 H 192 Z M 228 142 V 222 H 256 V 142 Z" />
+      <path d="M 304 108 H 404 V 162 H 356 V 142 H 348 V 222 H 356 V 200 H 404 V 256 H 304 Z" />
+      <path fill-rule="evenodd" d="M 436 108 H 496 L 532 278 H 476 L 471 248 H 452 L 446 278 H 390 Z M 458 166 L 453 208 H 470 L 464 166 Z" />
+      <path d="M 542 108 H 598 V 228 H 652 V 278 H 542 Z" />
+      <path d="M 644 85 H 768 V 140 H 700 V 160 H 750 V 210 H 700 V 278 H 644 Z" />
+      <path d="M 776 85 H 832 V 224 H 896 V 278 H 776 Z" />
+      <path d="M 904 108 H 956 V 278 H 904 Z" />
+      <path d="M 964 85 H 1020 L 1034 140 L 1054 85 H 1106 L 1062 182 L 1108 278 H 1052 L 1030 220 L 1004 278 H 950 L 1000 180 Z" />
+    </g>
+  </defs>
+  <use href="#w" transform="translate(14 14)" fill="#000" stroke="#000" stroke-width="10"/>
+  <use href="#w" fill="#fff" stroke="#000" stroke-width="10"/>
+</svg>

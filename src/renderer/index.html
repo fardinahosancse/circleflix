@@ -2,43 +2,77 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src 'self' data: blob: http://new.circleftp.net:5000; media-src http://127.0.0.1:*; connect-src http://127.0.0.1:*">
-  <title>CircleFlix</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: lf: http: https:">
+  <title>LocalFlix</title>
+  <link rel="stylesheet" href="base.css">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="shell.css">
 </head>
 <body>
   <div class="splash" id="splash">
-    <img src="logo.svg" alt="">
-    <div class="word"><span style="--i:0">C</span><span style="--i:1">I</span><span style="--i:2">R</span><span style="--i:3">C</span><span style="--i:4">L</span><span style="--i:5">E</span><span style="--i:6" class="fx">F</span><span style="--i:7" class="fx">L</span><span style="--i:8" class="fx">I</span><span style="--i:9" class="fx">X</span></div>
-    <div class="line"></div>
+    <!-- logo.svg, letter by letter; the movement is in styles.css -->
+    <svg viewBox="52 77 1076 224" role="img" aria-label="LocalFlix">
+      <defs>
+        <clipPath id="spLetters">
+          <path d="M 60 85 H 120 V 225 H 200 V 280 H 60 Z" />
+          <path clip-rule="evenodd" d="M 192 108 H 292 V 256 H 192 Z M 228 142 V 222 H 256 V 142 Z" />
+          <path d="M 304 108 H 404 V 162 H 356 V 142 H 348 V 222 H 356 V 200 H 404 V 256 H 304 Z" />
+          <path clip-rule="evenodd" d="M 436 108 H 496 L 532 278 H 476 L 471 248 H 452 L 446 278 H 390 Z M 458 166 L 453 208 H 470 L 464 166 Z" />
+          <path d="M 542 108 H 598 V 228 H 652 V 278 H 542 Z" />
+          <path d="M 644 85 H 768 V 140 H 700 V 160 H 750 V 210 H 700 V 278 H 644 Z" />
+          <path d="M 776 85 H 832 V 224 H 896 V 278 H 776 Z" />
+          <path d="M 904 108 H 956 V 278 H 904 Z" />
+          <path d="M 964 85 H 1020 L 1034 140 L 1054 85 H 1106 L 1062 182 L 1108 278 H 1052 L 1030 220 L 1004 278 H 950 L 1000 180 Z" />
+        </clipPath>
+        <linearGradient id="spLight"><stop offset="0" stop-color="#ffb02e" stop-opacity="0"/><stop offset=".5" stop-color="#ffb02e"/><stop offset="1" stop-color="#ffb02e" stop-opacity="0"/></linearGradient>
+      </defs>
+      <g class="sp-edge">
+        <path style="--i:0" d="M 60 85 H 120 V 225 H 200 V 280 H 60 Z" />
+        <path style="--i:1" fill-rule="evenodd" d="M 192 108 H 292 V 256 H 192 Z M 228 142 V 222 H 256 V 142 Z" />
+        <path style="--i:2" d="M 304 108 H 404 V 162 H 356 V 142 H 348 V 222 H 356 V 200 H 404 V 256 H 304 Z" />
+        <path style="--i:3" fill-rule="evenodd" d="M 436 108 H 496 L 532 278 H 476 L 471 248 H 452 L 446 278 H 390 Z M 458 166 L 453 208 H 470 L 464 166 Z" />
+        <path style="--i:4" d="M 542 108 H 598 V 228 H 652 V 278 H 542 Z" />
+        <path style="--i:5" d="M 644 85 H 768 V 140 H 700 V 160 H 750 V 210 H 700 V 278 H 644 Z" />
+        <path style="--i:6" d="M 776 85 H 832 V 224 H 896 V 278 H 776 Z" />
+        <path style="--i:7" d="M 904 108 H 956 V 278 H 904 Z" />
+        <path style="--i:8" d="M 964 85 H 1020 L 1034 140 L 1054 85 H 1106 L 1062 182 L 1108 278 H 1052 L 1030 220 L 1004 278 H 950 L 1000 180 Z" />
+      </g>
+      <g class="sp-face">
+        <path style="--i:0" d="M 60 85 H 120 V 225 H 200 V 280 H 60 Z" />
+        <path style="--i:1" fill-rule="evenodd" d="M 192 108 H 292 V 256 H 192 Z M 228 142 V 222 H 256 V 142 Z" />
+        <path style="--i:2" d="M 304 108 H 404 V 162 H 356 V 142 H 348 V 222 H 356 V 200 H 404 V 256 H 304 Z" />
+        <path style="--i:3" fill-rule="evenodd" d="M 436 108 H 496 L 532 278 H 476 L 471 248 H 452 L 446 278 H 390 Z M 458 166 L 453 208 H 470 L 464 166 Z" />
+        <path style="--i:4" d="M 542 108 H 598 V 228 H 652 V 278 H 542 Z" />
+        <path style="--i:5" d="M 644 85 H 768 V 140 H 700 V 160 H 750 V 210 H 700 V 278 H 644 Z" />
+        <path style="--i:6" d="M 776 85 H 832 V 224 H 896 V 278 H 776 Z" />
+        <path style="--i:7" d="M 904 108 H 956 V 278 H 904 Z" />
+        <path style="--i:8" d="M 964 85 H 1020 L 1034 140 L 1054 85 H 1106 L 1062 182 L 1108 278 H 1052 L 1030 220 L 1004 278 H 950 L 1000 180 Z" />
+      </g>
+      <g clip-path="url(#spLetters)"><rect class="sp-light" x="52" y="77" width="320" height="224" fill="url(#spLight)"/></g>
+    </svg>
   </div>
   <div class="titlebar"></div>
 
   <aside class="sidebar">
-    <a class="logo" href="#/home" title="CircleFlix"><img src="logo.svg" alt="CircleFlix"></a>
-    <span class="ver" id="ver"></span>
+    <a class="logo" href="#/home" title="LocalFlix"><img src="icon.svg" alt=""><span><img src="logo.svg" alt="LocalFlix"></span></a>
     <nav class="side-nav" id="sideNav"></nav>
-    <div class="side-foot">
-      <div class="avatar" id="avatar" title="Profile"></div>
-    </div>
+    <div id="scanState"></div>
+    <div class="side-foot" id="sideFoot"></div>
   </aside>
 
   <header class="topbar" id="topbar">
-    <nav class="top-nav" id="topNav"></nav>
+    <nav class="tabs" id="tabs" aria-label="Sections"></nav>
     <label class="search">
       <span id="searchIcon"></span>
-      <input id="searchInput" type="search" placeholder="Search movies, series…" autocomplete="off" spellcheck="false">
+      <input id="searchInput" type="search" placeholder="Search" autocomplete="off" spellcheck="false">
       <kbd>/</kbd>
     </label>
+    <button class="btn btn-glass btn-sm" id="openBtn"></button>
+    <div class="seg mode" id="mode" role="group" aria-label="Offline or online"></div>
   </header>
 
   <main class="view" id="view"></main>
-
-  <div class="player" id="player" hidden></div>
   <div class="toasts" id="toasts"></div>
-
   <script type="module" src="app.js"></script>
 </body>
 </html>

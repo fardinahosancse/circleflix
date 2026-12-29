@@ -1,6 +1,29 @@
 # Changelog
 
-All notable changes to CircleFlix are listed here.
+All notable changes to LocalFlix (CircleFlix in version 1) are listed here.
+
+## 2.0.0 — 2026-12-29
+
+CircleFlix is now **LocalFlix**: your own library first, with an optional provider. The installer replaces
+CircleFlix 1.x and keeps profile, history and list.
+
+### New
+- Library of your own folders and files, with automatic posters, details and thumbnails
+- New player built on mpv instead of FFmpeg conversion: all common formats, graphics card decoding, two subtitles, chapters, A-B repeat, picture and sound settings, picture-in-picture
+- Open any file or address: http, ftp, rtsp and more
+- **LocalCast Share**: an Android app that shows your LocalFlix and streams from the computer
+- Several profiles with their own history, list and statistics
+- Offline and Online mode. Providers are JSON files; CircleFTP is included
+- Integrations with your own key: TMDB, OpenSubtitles, SubDL
+- New look, new logo and opening animation
+
+### Changed
+- Downloads go to a `LocalFlix` folder in a place you choose
+
+### Fixed
+- Cancelled downloads leave no files or empty folders behind
+- Cancelling one episode no longer breaks another that is just starting
+- A finished download is no longer lost when another program holds the file for a moment
 
 ## 1.0.0 — 2026-11-21
 

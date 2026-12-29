@@ -1,0 +1,65 @@
+{
+  "localflix": 1,
+  "id": "circleflix",
+  "name": "CircleFlix",
+  "description": "Movies and series from the CircleFTP servers. Works on the CircleNetwork (BDIX) connection.",
+  "hosts": ["circleftp.net"],
+  "images": "http://new.circleftp.net:5000/uploads/",
+  "api": {
+    "base": "http://new.circleftp.net:5000/api",
+    "home": {
+      "url": "/home-page/getHomePagePosts",
+      "rows": [
+        { "name": "Most watched today", "list": "mostVisitedPosts", "ranked": true },
+        { "name": "New uploads", "list": "latestPost" }
+      ],
+      "categoryRows": { "list": "categoryPosts", "id": "id", "name": "name", "titles": "posts" }
+    },
+    "categories": { "url": "/categories", "id": "id", "name": "name", "children": "subCategory" },
+    "titles": {
+      "category": "/posts?order=desc&page={page}&limit={limit}&categoryExact={category}",
+      "subcategory": "/posts?order=desc&page={page}&limit={limit}&categoryExact={category},{sub}",
+      "search": "/posts?order=desc&page={page}&limit={limit}&searchTerm={search}",
+      "list": "posts",
+      "pages": "pagination.pages",
+      "total": "pagination.total"
+    },
+    "title": { "url": "/posts/{id}" },
+    "folders": {
+      "url": "/index-links",
+      "list": "indexLinks",
+      "name": "name",
+      "link": "link",
+      "children": "children",
+      "only": ["Movies", "TV Series", "Indian TV Shows", "Award Shows", "WWE", "Documentary"]
+    }
+  },
+  "fields": {
+    "id": "id",
+    "name": "name",
+    "fullName": "title",
+    "poster": "image",
+    "thumb": "imageSm",
+    "year": "year",
+    "quality": "quality",
+    "length": "watchTime",
+    "description": "metaData",
+    "categories": "categories",
+    "type": { "from": "type", "movie": ["singleVideo"], "series": ["series"] },
+    "video": "content",
+    "seasons": "content",
+    "seasonName": "seasonName",
+    "episodes": "episodes",
+    "episodeName": "title",
+    "episodeVideo": "link"
+  },
+  "browse": [
+    { "name": "Movies", "icon": "film", "categories": [6, 2, 4, 3, 7, 8, 1, 20] },
+    { "name": "TV Series", "icon": "tvSeries", "categories": [9, 22, 21, 5, 238] },
+    { "name": "More", "icon": "sparkle", "categories": [85, 251, 15] }
+  ],
+  "shelves": {
+    "movies": [6, 2, 4, 3, 7, 8, 1, 20, 85],
+    "series": [9, 22, 21, 5, 238, 251]
+  }
+}

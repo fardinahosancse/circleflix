@@ -30,15 +30,21 @@ jobs:
       - name: Syntax check
         shell: bash
         run: |
-          for f in src/main/*.js src/preload.js; do node --check "$f"; done
+          for f in src/main/*.js src/main/providers/*.js src/preload.js; do node --check "$f"; done
           for f in src/renderer/*.js; do node --input-type=module --check < "$f"; done
+
+      - name: Tests
+        run: npm test
+
+      - name: Get mpv
+        run: npm run mpv
 
       - name: Build installer
         run: npx electron-builder --win --publish never
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CircleFlix-windows
+          name: LocalFlix-windows
           path: dist/*.exe
           if-no-files-found: error
 

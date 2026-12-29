@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalCast Share</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; min-height: 100vh; padding: 9vh 24px 32px; background: #050910; color: #f3f6fa; font: 500 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 440px; margin: 0 auto; }
+  img { display: block; width: 100%; max-width: 320px; margin-bottom: 40px; }
+  h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.2; }
+  p { margin: 0 0 20px; color: #9ba7b6; }
+  button, input { width: 100%; font: inherit; color: inherit; border-radius: 10px; }
+  .pc { display: flex; align-items: center; gap: 14px; padding: 16px; margin-bottom: 10px; border: 1px solid #243042; background: #0e1622; text-align: left; font-weight: 700; }
+  .pc small { display: block; color: #9ba7b6; font-weight: 500; }
+  input { height: 54px; padding: 0 16px; border: 1px solid #33425a; background: #0e1622; outline: 0; }
+  input:focus { border-color: #fff; }
+  #code { height: 72px; font: 700 34px/1 ui-monospace, monospace; letter-spacing: 10px; text-align: center; }
+  .go { height: 54px; margin-top: 12px; border: 0; background: #fff; color: #050910; font-weight: 700; }
+  .go:disabled { opacity: .5; }
+  .link { margin-top: 18px; padding: 10px 0; border: 0; background: none; color: #c9d3df; text-decoration: underline; }
+  .err { min-height: 24px; margin: 12px 0 0; color: #ff9b8f; }
+  .busy { display: flex; align-items: center; gap: 12px; color: #9ba7b6; }
+  .busy i { width: 18px; height: 18px; border: 2px solid #33425a; border-top-color: #fff; border-radius: 50%; animation: r .8s linear infinite; }
+  @keyframes r { to { transform: rotate(1turn); } }
+</style>
+</head>
+<body>
+<main>
+  <img src="logo.svg" alt="LocalFlix">
+  <div id="v"></div>
+</main>
+<script>
+  const v = document.getElementById('v');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const found = new Map();
+  let screen = '';
+  let chosen = null;
+
+  function list() {
+    screen = 'list';
+    v.innerHTML = `<h1>Choose your computer</h1><p>In LocalFlix on your computer, open Settings and switch on LocalCast Share. Both need the same Wi-Fi.</p>
+      ${[...found.values()].map((c) => `<button class="pc" data-at="${esc(c.address)}"><span>${esc(c.name)}<small>${esc(c.address)}</small></span></button>`).join('')}
+      <div class="busy"><i></i>Looking for computers</div><button class="link" id="type">Type the address instead</button>`;
+    document.getElementById('type').onclick = () => { screen = 'address'; form('Type the address', 'It is shown in LocalFlix on your computer, in Settings under LocalCast Share.', '<input id="at" placeholder="192.168.0.10:8420" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false">', 'Next', () => { const at = document.getElementById('at').value.trim().replace(/^https?:\/\//, '').replace(/\/$/, ''); if (at) code({ address: at.includes(':') ? at : `${at}:8420`, name: at }); }); };
+    v.querySelectorAll('.pc').forEach((b) => { b.onclick = () => code(found.get(b.dataset.at)); });
+  }
+  function form(title, text, input, button, done) {
+    v.innerHTML = `<h1>${title}</h1><p>${text}</p><form>${input}<p class="err" id="err" role="alert"></p><button class="go">${button}</button></form><button class="link" id="back">Back to the list</button>`;
+    document.getElementById('back').onclick = list;
+    v.querySelector('form').onsubmit = (e) => { e.preventDefault(); done(); };
+    v.querySelector('input').focus();
+  }
+  function code(c) {
+    chosen = c; screen = 'code';
+    form(`Connect to ${esc(c.name)}`, 'Enter the 6-digit code from LocalFlix on your computer.', '<input id="code" inputmode="numeric" maxlength="7" autocomplete="off" aria-label="Code">', 'Connect', () => {
+      const n = document.getElementById('code').value.replace(/\D/g, '');
+      if (n.length !== 6) { error('The code has 6 digits.'); return; }
+      const b = v.querySelector('.go'); b.disabled = true; b.textContent = 'Connecting…';
+      LocalCast.pair(chosen.address, n);
+    });
+  }
+  // called by the app
+  function error(text) { const e = document.getElementById('err'); if (!e) return; e.textContent = text; const b = v.querySelector('.go'); b.disabled = false; b.textContent = screen === 'code' ? 'Connect' : 'Next'; }
+  function computer(c) { const isNew = !found.has(c.address); found.set(c.address, c); if (isNew && screen === 'list') list(); }
+  function waiting(name) {
+    screen = 'waiting';
+    v.innerHTML = `<h1>Looking for ${esc(name)}</h1><p>LocalFlix must be open on that computer with LocalCast Share switched on, and this phone must be in the same Wi-Fi.</p><div class="busy"><i></i>Trying again</div><button class="link" id="other">Use another computer</button>`;
+    document.getElementById('other').onclick = () => { LocalCast.disconnect(); };
+  }
+  window.lfBack = () => { if (screen === 'code' || screen === 'address') { list(); return true; } return false; };
+  const saved = LocalCast.savedName();
+  if (saved) waiting(saved); else list();
+  LocalCast.search();
+</script>
+</body>
+</html>

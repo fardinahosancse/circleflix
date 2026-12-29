@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A computer at home has no certificate, so the connection inside the network is plain HTTP. -->
+<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- the L and F of src/renderer/logo.svg -->
+  <defs>
+    <g id="lf">
+      <path d="M 60 85 H 120 V 225 H 200 V 280 H 60 Z" />
+      <g transform="translate(-440 0)"><path d="M 644 85 H 768 V 140 H 700 V 160 H 750 V 210 H 700 V 278 H 644 Z" /></g>
+    </g>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="#F5F6F1"/>
+  <g transform="translate(512 512) scale(2.75) translate(-201 -189.5)">
+    <use href="#lf" transform="translate(14 14)" fill="#000" stroke="#000" stroke-width="10"/>
+    <use href="#lf" fill="#fff" stroke="#000" stroke-width="10"/>
+  </g>
+</svg>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The L and F of the LocalFlix logo, same as build/icon.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <group android:translateX="16.851" android:translateY="18.977">
+    <group android:scaleX="0.1848" android:scaleY="0.1848">
+      <group android:translateX="14" android:translateY="14"><path android:pathData="M 60 85 H 120 V 225 H 200 V 280 H 60 Z" android:fillColor="#000000" android:strokeColor="#000000" android:strokeWidth="10"/></group>
+      <group android:translateX="-426" android:translateY="14"><path android:pathData="M 644 85 H 768 V 140 H 700 V 160 H 750 V 210 H 700 V 278 H 644 Z" android:fillColor="#000000" android:strokeColor="#000000" android:strokeWidth="10"/></group>
+      <group android:translateX="0" android:translateY="0"><path android:pathData="M 60 85 H 120 V 225 H 200 V 280 H 60 Z" android:fillColor="#FFFFFF" android:strokeColor="#000000" android:strokeWidth="10"/></group>
+      <group android:translateX="-440" android:translateY="0"><path android:pathData="M 644 85 H 768 V 140 H 700 V 160 H 750 V 210 H 700 V 278 H 644 Z" android:fillColor="#FFFFFF" android:strokeColor="#000000" android:strokeWidth="10"/></group>
+    </group>
+  </group>
+</vector>

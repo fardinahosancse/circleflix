@@ -1,12 +1,15 @@
 {
-  "name": "circleflix",
-  "version": "1.0.0",
-  "description": "Streaming-style desktop player for the CircleFTP media catalog",
+  "name": "localflix",
+  "version": "2.0.0",
+  "description": "Offline movie and series library with a professional mpv-based player",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
     "icons": "electron build/make-icons.js",
-    "dist": "electron-builder --win --publish never"
+    "mpv": "node build/fetch-mpv.js",
+    "postinstall": "node build/fetch-mpv.js",
+    "dist": "npm run mpv && electron-builder --win --publish never"
   },
   "license": "MIT",
   "devDependencies": {
@@ -14,10 +17,9 @@
     "electron-builder": "^26.18.0"
   },
   "allowScripts": {
-    "electron@45.4.1": true,
-    "ffmpeg-static@5.3.0": true
+    "electron@45.4.1": true
   },
-  "productName": "CircleFlix",
+  "productName": "LocalFlix",
   "author": {
     "name": "S.M.Fardin Ahosan",
     "url": "https://github.com/fardinahosancse"
@@ -32,7 +34,7 @@
   },
   "build": {
     "appId": "net.circleflix.app",
-    "productName": "CircleFlix",
+    "productName": "LocalFlix",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -40,14 +42,7 @@
     "files": [
       "src/**/*",
       "build/icon.*",
-      "package.json",
-      "!node_modules/ffprobe-static/bin/darwin/**",
-      "!node_modules/ffprobe-static/bin/linux/**",
-      "!node_modules/ffprobe-static/bin/win32/ia32/**"
-    ],
-    "asarUnpack": [
-      "node_modules/ffmpeg-static/**",
-      "node_modules/ffprobe-static/**"
+      "package.json"
     ],
     "win": {
       "target": [
@@ -59,14 +54,25 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "CircleFlix-Setup-${version}.${ext}"
+      "include": "build/installer.nsh",
+      "artifactName": "LocalFlix-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "CircleFlix-Portable-${version}.${ext}"
-    }
-  },
-  "dependencies": {
-    "ffmpeg-static": "^5.3.0",
-    "ffprobe-static": "^3.1.0"
+      "artifactName": "LocalFlix-Portable-${version}.${ext}"
+    },
+    "extraResources": [
+      {
+        "from": "vendor/mpv",
+        "to": "mpv",
+        "filter": [
+          "mpv.exe",
+          "vulkan-1.dll"
+        ]
+      },
+      {
+        "from": "build/mpv-license.txt",
+        "to": "mpv/LICENSE.txt"
+      }
+    ]
   }
 }
