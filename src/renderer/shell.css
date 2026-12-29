@@ -220,3 +220,4 @@ select { height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid va
 .share-code small { display: block; color: var(--muted); font-weight: 600; }
 .share-code b { font: 48px/1.1 var(--display); letter-spacing: 3px; }
 .path-row em { color: var(--muted); font-style: normal; }
+:root[data-theme="light"] img[src="icon.svg"] { filter: invert(1); } /* the white outline would vanish on a light page */
